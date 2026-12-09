@@ -1,0 +1,10 @@
+{
+  "description": "An interactive presentation deck for a Digital Business student’s thematic KKN defense, showcasing waste management strategies, project results, and sustainability recommendations.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

@@ -1,0 +1,518 @@
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+type ThreeBackgroundProps = {
+  activeSlide: number;
+};
+
+type CameraCue = {
+  cameraPosition: readonly [number, number, number];
+  earthRotation: readonly [number, number, number];
+  lookAtTarget: readonly [number, number, number];
+};
+
+const EARTH_MODEL_PATH = "/models/scene-models.glb";
+const EARTH_DIAMETER = 7.4;
+const DUST_PARTICLE_COUNT = 560;
+
+type OrbitBeacon = {
+  radius: number;
+  speed: number;
+  phase: number;
+  mesh: THREE.Mesh;
+};
+
+const SLIDE_CUES: readonly CameraCue[] = [
+  {
+    cameraPosition: [0, 0.25, 18],
+    lookAtTarget: [-2.2, 0, 0],
+    earthRotation: [0.08, -0.12, 0],
+  },
+  {
+    cameraPosition: [2.4, -0.25, 10.4],
+    lookAtTarget: [0, 0, 0],
+    earthRotation: [0.14, 0.75, 0.04],
+  },
+  {
+    cameraPosition: [0, -2.35, 12.2],
+    lookAtTarget: [0, 0, 0],
+    earthRotation: [0.28, 1.05, 0],
+  },
+  {
+    cameraPosition: [7.2, 1.8, 10.5],
+    lookAtTarget: [0, 0, 0],
+    earthRotation: [-0.18, -0.92, 0.18],
+  },
+  {
+    cameraPosition: [2.8, 0.4, 9.6],
+    lookAtTarget: [0, 0, 0],
+    earthRotation: [0.12, 1.95, -0.08],
+  },
+  {
+    cameraPosition: [-2.6, -0.2, 10.3],
+    lookAtTarget: [0, 0, 0],
+    earthRotation: [0.08, 2.45, 0.06],
+  },
+  {
+    cameraPosition: [0, 0.7, 18.5],
+    lookAtTarget: [0, 0, 0],
+    earthRotation: [0.12, 0.18, 0],
+  },
+  {
+    cameraPosition: [0, 0.35, 20],
+    lookAtTarget: [0, 0, 0],
+    earthRotation: [-0.08, -0.2, 0],
+  },
+];
+
+function lerpAngle(current: number, target: number, alpha: number) {
+  const difference =
+    THREE.MathUtils.euclideanModulo(target - current + Math.PI, Math.PI * 2) - Math.PI;
+  return current + difference * alpha;
+}
+
+function createBokehTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Unable to create the ambient bokeh texture.");
+
+  const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, "rgba(255,255,255,0.9)");
+  gradient.addColorStop(0.18, "rgba(255,255,255,0.36)");
+  gradient.addColorStop(1, "rgba(255,255,255,0)");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 64, 64);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createDustField(
+  texture: THREE.Texture,
+  pixelRatio: number,
+): THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const positions = new Float32Array(DUST_PARTICLE_COUNT * 3);
+  const colors = new Float32Array(DUST_PARTICLE_COUNT * 3);
+  const sizes = new Float32Array(DUST_PARTICLE_COUNT);
+  const phases = new Float32Array(DUST_PARTICLE_COUNT);
+  const drifts = new Float32Array(DUST_PARTICLE_COUNT * 3);
+  const palette = [0xfbbf24, 0x38bdf8, 0xf8fafc];
+
+  for (let index = 0; index < DUST_PARTICLE_COUNT; index += 1) {
+    const positionOffset = index * 3;
+    const layer = index % 3;
+    const radius =
+      layer === 0
+        ? 4.8 + Math.random() * 1.8
+        : layer === 1
+          ? 7.4 + Math.random() * 2.8
+          : 11 + Math.random() * 5.5;
+    const vertical = Math.random() * 2 - 1;
+    const azimuth = Math.random() * Math.PI * 2;
+    const horizontal = Math.sqrt(1 - vertical * vertical);
+    positions[positionOffset] = radius * horizontal * Math.cos(azimuth);
+    positions[positionOffset + 1] = radius * vertical;
+    positions[positionOffset + 2] = radius * horizontal * Math.sin(azimuth);
+
+    const color = new THREE.Color(palette[Math.floor(Math.random() * palette.length)]);
+    colors[positionOffset] = color.r;
+    colors[positionOffset + 1] = color.g;
+    colors[positionOffset + 2] = color.b;
+
+    sizes[index] = 0.045 + Math.random() * 0.1 + (layer === 0 ? 0.025 : 0);
+    phases[index] = Math.random() * Math.PI * 2;
+    drifts[positionOffset] = 0.035 + Math.random() * 0.11;
+    drifts[positionOffset + 1] = 0.035 + Math.random() * 0.11;
+    drifts[positionOffset + 2] = 0.02 + Math.random() * 0.08;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+  geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+  geometry.setAttribute("aDrift", new THREE.BufferAttribute(drifts, 3));
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPixelRatio: { value: pixelRatio },
+      uGlowTexture: { value: texture },
+      uOpacity: { value: 0.82 },
+    },
+    vertexShader: `
+      attribute vec3 color;
+      attribute float aSize;
+      attribute float aPhase;
+      attribute vec3 aDrift;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      varying vec3 vColor;
+
+      void main() {
+        vec3 floatedPosition = position;
+        floatedPosition.x += sin(uTime * 0.17 + aPhase) * aDrift.x;
+        floatedPosition.y += cos(uTime * 0.14 + aPhase * 1.23) * aDrift.y;
+        floatedPosition.z += sin(uTime * 0.11 + aPhase * 0.81) * aDrift.z;
+
+        vec4 viewPosition = modelViewMatrix * vec4(floatedPosition, 1.0);
+        gl_Position = projectionMatrix * viewPosition;
+        gl_PointSize = aSize * uPixelRatio * (300.0 / max(-viewPosition.z, 1.0));
+        vColor = color;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uGlowTexture;
+      uniform float uOpacity;
+      varying vec3 vColor;
+
+      void main() {
+        float glow = texture2D(uGlowTexture, gl_PointCoord).a;
+        float alpha = glow * uOpacity;
+        if (alpha < 0.012) discard;
+        gl_FragColor = vec4(vColor, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+  return new THREE.Points(geometry, material);
+}
+
+function createStarGeometry() {
+  const shape = new THREE.Shape();
+  const points = 4;
+
+  for (let index = 0; index < points * 2; index += 1) {
+    const angle = (index * Math.PI) / points - Math.PI / 2;
+    const radius = index % 2 === 0 ? 0.18 : 0.045;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    if (index === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+
+  return new THREE.ShapeGeometry(shape);
+}
+
+function createOrbitalSystem() {
+  const system = new THREE.Group();
+  const beacons: OrbitBeacon[] = [];
+  const starGeometry = createStarGeometry();
+  const orbits = [
+    { radius: 4.55, color: 0x06b6d4, tilt: [0.48, 0.18, 0.08], speed: 0.16 },
+    { radius: 4.82, color: 0x6366f1, tilt: [-0.62, 0.82, 0.12], speed: -0.12 },
+    { radius: 5.08, color: 0xf59e0b, tilt: [0.3, -0.72, 0.46], speed: 0.1 },
+  ] as const;
+
+  for (const [index, orbitConfig] of orbits.entries()) {
+    const orbit = new THREE.Group();
+    orbit.rotation.set(orbitConfig.tilt[0], orbitConfig.tilt[1], orbitConfig.tilt[2]);
+
+    const mesh = new THREE.Mesh(
+      starGeometry,
+      new THREE.MeshBasicMaterial({
+        color: orbitConfig.color,
+        toneMapped: false,
+      }),
+    );
+    orbit.add(mesh);
+    system.add(orbit);
+    beacons.push({
+      radius: orbitConfig.radius,
+      speed: orbitConfig.speed,
+      phase: index * 2.1,
+      mesh,
+    });
+  }
+
+  return { system, beacons };
+}
+
+function disposeObject(root: THREE.Object3D) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+
+  root.traverse((object) => {
+    if (object instanceof THREE.Sprite) {
+      materials.add(object.material);
+      Object.values(object.material).forEach((value) => {
+        if (value instanceof THREE.Texture) textures.add(value);
+      });
+    }
+
+    if (
+      object instanceof THREE.Mesh ||
+      object instanceof THREE.Points ||
+      object instanceof THREE.Line
+    ) {
+      geometries.add(object.geometry);
+      const objectMaterials = Array.isArray(object.material) ? object.material : [object.material];
+      objectMaterials.forEach((material) => {
+        materials.add(material);
+        Object.values(material).forEach((value) => {
+          if (value instanceof THREE.Texture) textures.add(value);
+        });
+      });
+    }
+  });
+
+  geometries.forEach((geometry) => geometry.dispose());
+  textures.forEach((texture) => texture.dispose());
+  materials.forEach((material) => material.dispose());
+}
+
+export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const slideRef = useRef(activeSlide);
+  slideRef.current = activeSlide;
+
+  const layer =
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("layer");
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        alpha: true,
+        antialias: true,
+        powerPreference: "low-power",
+      });
+    } catch (error) {
+      console.error("Three.js background could not initialize WebGL.", error);
+      return;
+    }
+
+    let mounted = true;
+    let mixer: THREE.AnimationMixer | null = null;
+    let hasModelAnimation = false;
+
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x070b14, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    host.appendChild(renderer.domElement);
+    host.dataset.threeBackgroundReady = "true";
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(
+      42,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      120,
+    );
+    camera.position.set(...SLIDE_CUES[0].cameraPosition);
+
+    scene.add(new THREE.AmbientLight(0x71819b, 0.36));
+    const warmKeyLight = new THREE.DirectionalLight(0xffd69a, 2.5);
+    warmKeyLight.position.set(-7, 8, 9);
+    scene.add(warmKeyLight);
+    const blueRimLight = new THREE.PointLight(0x5daaff, 28, 34, 2);
+    blueRimLight.position.set(6, 2, -9);
+    scene.add(blueRimLight);
+
+    const earthOrientation = new THREE.Group();
+    const earthSpin = new THREE.Group();
+    earthOrientation.add(earthSpin);
+    scene.add(earthOrientation);
+
+    const bokehTexture = createBokehTexture();
+    const dustField = createDustField(bokehTexture, pixelRatio);
+    const { system: orbitalSystem, beacons } = createOrbitalSystem();
+    earthOrientation.add(orbitalSystem);
+    scene.add(dustField);
+    const earthModelPath =
+      document.getElementById("embedded-earth-model")?.textContent?.trim() || EARTH_MODEL_PATH;
+
+    const pointer = new THREE.Vector2();
+    const smoothPointer = new THREE.Vector2();
+    const desiredCameraPosition = new THREE.Vector3();
+    const desiredLookAt = new THREE.Vector3();
+    const smoothLookAt = new THREE.Vector3();
+    const onPointerMove = (event: PointerEvent) => {
+      pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = 1 - (event.clientY / window.innerHeight) * 2;
+    };
+    const onResize = () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      const nextPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+      renderer.setPixelRatio(nextPixelRatio);
+      dustField.material.uniforms.uPixelRatio.value = nextPixelRatio;
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("resize", onResize);
+
+    const loader = new GLTFLoader();
+    loader.load(
+      earthModelPath,
+      (gltf) => {
+        const model = gltf.scene;
+        if (!mounted) {
+          disposeObject(model);
+          return;
+        }
+
+        const bounds = new THREE.Box3().setFromObject(model);
+        const size = bounds.getSize(new THREE.Vector3());
+        const center = bounds.getCenter(new THREE.Vector3());
+        const maxDimension = Math.max(size.x, size.y, size.z);
+        if (bounds.isEmpty() || !Number.isFinite(maxDimension) || maxDimension <= 0) {
+          console.error(`Earth model at ${earthModelPath} has no usable geometry.`);
+          disposeObject(model);
+          return;
+        }
+
+        const scale = EARTH_DIAMETER / maxDimension;
+        const normalizedModel = new THREE.Group();
+        normalizedModel.scale.setScalar(scale);
+        normalizedModel.position.copy(center).multiplyScalar(-scale);
+        normalizedModel.add(model);
+        earthSpin.add(normalizedModel);
+
+        model.traverse((object) => {
+          if (!(object instanceof THREE.Mesh)) return;
+          const meshMaterials = Array.isArray(object.material)
+            ? object.material
+            : [object.material];
+          meshMaterials.forEach((material) => {
+            if (
+              !(material instanceof THREE.MeshStandardMaterial) &&
+              !(material instanceof THREE.MeshPhongMaterial)
+            ) {
+              return;
+            }
+
+            const mapName = `${material.name} ${material.map?.name ?? ""}`.toLowerCase();
+            if (material.emissiveMap || /night|city/.test(mapName)) {
+              material.emissiveMap ??= material.map;
+              material.emissive.set(0xffc766);
+              if (material instanceof THREE.MeshStandardMaterial) {
+                material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.85);
+              }
+            }
+          });
+        });
+
+        hasModelAnimation = gltf.animations.length > 0;
+        if (hasModelAnimation) {
+          mixer = new THREE.AnimationMixer(model);
+          gltf.animations.forEach((clip) => mixer?.clipAction(clip).play());
+        }
+        host.dataset.earthReady = "true";
+      },
+      undefined,
+      (error) => {
+        if (!mounted) return;
+        console.error(`Unable to load the Earth model from ${earthModelPath}.`, error);
+        host.dataset.earthError = "true";
+      },
+    );
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let animationFrame = 0;
+    let previousFrame = performance.now();
+    let elapsed = 0;
+    let earthDrift = 0;
+    const animate = (now: number) => {
+      animationFrame = window.requestAnimationFrame(animate);
+      const delta = Math.min((now - previousFrame) / 1000, 0.05);
+      previousFrame = now;
+      elapsed += delta;
+      const cue = SLIDE_CUES[slideRef.current] ?? SLIDE_CUES[0];
+      const motionScale = reducedMotion ? 0.18 : 1;
+      const cameraEase = 1 - Math.exp(-(reducedMotion ? 5.5 : 2.8) * delta);
+      const rotationEase = 1 - Math.exp(-2.4 * delta);
+
+      smoothPointer.lerp(pointer, 1 - Math.exp(-3.2 * delta));
+      desiredCameraPosition.set(...cue.cameraPosition);
+      desiredCameraPosition.x += smoothPointer.x * 0.28;
+      desiredCameraPosition.y += smoothPointer.y * 0.18;
+      desiredLookAt.set(...cue.lookAtTarget);
+      desiredLookAt.x += smoothPointer.x * 0.12;
+      desiredLookAt.y += smoothPointer.y * 0.08;
+      camera.position.lerp(desiredCameraPosition, cameraEase);
+      smoothLookAt.lerp(desiredLookAt, cameraEase);
+      camera.lookAt(smoothLookAt);
+
+      if (!hasModelAnimation) earthDrift += delta * 0.012 * motionScale;
+      earthOrientation.rotation.x = lerpAngle(
+        earthOrientation.rotation.x,
+        cue.earthRotation[0] + Math.sin(elapsed * 0.12) * 0.012 * motionScale,
+        rotationEase,
+      );
+      earthOrientation.rotation.y = lerpAngle(
+        earthOrientation.rotation.y,
+        cue.earthRotation[1] + earthDrift,
+        rotationEase,
+      );
+      earthOrientation.rotation.z = lerpAngle(
+        earthOrientation.rotation.z,
+        cue.earthRotation[2],
+        rotationEase,
+      );
+      mixer?.update(delta);
+
+      dustField.material.uniforms.uTime.value = elapsed * motionScale;
+      dustField.rotation.y = elapsed * 0.004 * motionScale;
+      dustField.rotation.x = Math.sin(elapsed * 0.035) * 0.025 * motionScale;
+
+      beacons.forEach((beacon) => {
+        const angle = elapsed * beacon.speed * motionScale + beacon.phase;
+        const x = Math.cos(angle) * beacon.radius;
+        const y = Math.sin(angle) * beacon.radius;
+        beacon.mesh.position.set(x, y, 0);
+        beacon.mesh.rotation.z = angle * 0.5;
+        const pulse = 0.96 + Math.sin(elapsed * 1.8 + beacon.phase) * 0.05;
+        beacon.mesh.scale.setScalar(pulse);
+      });
+
+      renderer.render(scene, camera);
+    };
+
+    animationFrame = window.requestAnimationFrame(animate);
+
+    return () => {
+      mounted = false;
+      window.cancelAnimationFrame(animationFrame);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("resize", onResize);
+      mixer?.stopAllAction();
+      disposeObject(scene);
+      renderer.dispose();
+      renderer.domElement.remove();
+      delete host.dataset.threeBackgroundReady;
+      delete host.dataset.earthReady;
+      delete host.dataset.earthError;
+    };
+  }, []);
+
+  if (layer === "foreground") return null;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="three-background bg-layer fixed inset-0 z-0 pointer-events-none"
+      ref={hostRef}
+    />
+  );
+}
