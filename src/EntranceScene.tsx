@@ -1,0 +1,502 @@
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Sparkles, Stars, useGLTF, useProgress } from "@react-three/drei";
+import * as THREE from "three";
+
+type EntrancePhase = "system" | "zooming" | "switching";
+
+type EntranceSceneProps = {
+  onFocusPlanet: () => void;
+  onZoomComplete: (planetPosition: readonly [number, number, number]) => void;
+  phase: EntrancePhase;
+};
+
+const PLANET_MODEL_PATH = `${import.meta.env.BASE_URL}models/planet.glb`;
+// This node is the third planet after the star; change it if planet.glb uses another node name.
+const EARTH_NODE_NAME = "TRAPPIST_1d_13";
+const STAR_NODE_NAME = "TRAPPIST_1_0";
+const PLANET_VISUAL_SCALE = 1;
+const SUN_VISUAL_SCALE = 1.35;
+const SHOOTING_STAR_STARTS = [
+  [-5.2, 2.4, -1.2],
+  [-2.4, -1.4, -2],
+  [1.1, 2.1, -2.8],
+] as const;
+
+function isWithinPlanet(object: THREE.Object3D, planet: THREE.Object3D) {
+  let current: THREE.Object3D | null = object;
+  while (current) {
+    if (current === planet) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+function createSunGlowTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Unable to create the sun glow texture.");
+
+  const gradient = context.createRadialGradient(64, 64, 3, 64, 64, 64);
+  gradient.addColorStop(0, "rgba(255,255,232,1)");
+  gradient.addColorStop(0.12, "rgba(255,221,130,0.98)");
+  gradient.addColorStop(0.32, "rgba(255,126,30,0.66)");
+  gradient.addColorStop(0.62, "rgba(255,61,10,0.24)");
+  gradient.addColorStop(1, "rgba(255,45,8,0)");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 128, 128);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function OrbitPaths() {
+  const geometries = useMemo(
+    () =>
+      [1.45, 2.2, 2.95, 3.7].map((radius) => {
+        const curve = new THREE.EllipseCurve(0, 0, radius, radius * 0.24, 0, Math.PI * 2);
+        const points = curve
+          .getPoints(160)
+          .map((point) => new THREE.Vector3(point.x, point.y, -0.12));
+        return new THREE.BufferGeometry().setFromPoints(points);
+      }),
+    [],
+  );
+
+  return (
+    <>
+      {geometries.map((geometry, index) => (
+        <lineLoop key={index} geometry={geometry}>
+          <lineBasicMaterial
+            color={index === 0 ? "#f8b96d" : "#638bbd"}
+            depthWrite={false}
+            opacity={0.12 - index * 0.014}
+            toneMapped={false}
+            transparent
+          />
+        </lineLoop>
+      ))}
+    </>
+  );
+}
+
+function ShootingStars() {
+  const starsRef = useRef<THREE.Group>(null);
+
+  useFrame((_, delta) => {
+    starsRef.current?.children.forEach((star, index) => {
+      star.position.x += delta * (1.1 + index * 0.18);
+      star.position.y -= delta * (0.12 + index * 0.035);
+      if (star.position.x > 5.5) {
+        star.position.x = -6;
+        star.position.y = 2.5 - ((index * 1.55) % 4.8);
+      }
+    });
+  });
+
+  return (
+    <group ref={starsRef}>
+      {SHOOTING_STAR_STARTS.map((position, index) => (
+        <group key={index} position={position}>
+          <mesh>
+            <sphereGeometry args={[0.018, 8, 8]} />
+            <meshBasicMaterial color="#fff0c4" toneMapped={false} />
+          </mesh>
+          <mesh position={[-0.16, 0.055, 0]} rotation={[0, 0, -0.2]}>
+            <boxGeometry args={[0.34, 0.006, 0.004]} />
+            <meshBasicMaterial
+              color="#a8dcff"
+              depthWrite={false}
+              opacity={0.48}
+              toneMapped={false}
+              transparent
+            />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function SpaceEnvironment() {
+  return (
+    <>
+      <ambientLight intensity={0.7} color="#b9d1ff" />
+      <pointLight intensity={58} distance={22} decay={2} color="#fff0bd" position={[-5, 2, 5]} />
+      <pointLight intensity={4} distance={14} decay={2} color="#3a8bff" position={[4, 1, -3]} />
+      <Stars radius={70} depth={55} count={1800} factor={2.4} saturation={0.12} fade speed={0.16} />
+      <Sparkles
+        count={110}
+        scale={[22, 14, 24]}
+        size={1.7}
+        speed={0.24}
+        opacity={0.48}
+        color="#9fcfff"
+      />
+      <ShootingStars />
+    </>
+  );
+}
+
+function PlanetSystem({
+  onModelReady,
+  onZoomComplete,
+  phase,
+}: Pick<EntranceSceneProps, "onZoomComplete" | "phase"> & { onModelReady: () => void }) {
+  const { scene } = useGLTF(PLANET_MODEL_PATH);
+  const { camera, gl } = useThree();
+  const modelRef = useRef<THREE.Group>(null);
+  const orbitPathsRef = useRef<THREE.Group>(null);
+  const haloRef = useRef<THREE.Mesh>(null);
+  const sunGlowRef = useRef<THREE.Sprite>(null);
+  const sunFlaresRef = useRef<
+    Array<{ sprite: THREE.Sprite; scaleX: number; scaleY: number; phase: number }>
+  >([]);
+  const lookAt = useRef(new THREE.Vector3());
+  const zoomStartLookAt = useRef(new THREE.Vector3());
+  const zoomStartCamera = useRef(new THREE.Vector3());
+  const desiredLookAt = useRef(new THREE.Vector3());
+  const desiredCamera = useRef(new THREE.Vector3());
+  const targetPosition = useRef(new THREE.Vector3());
+  const zoomElapsed = useRef(0);
+  const zoomComplete = useRef(false);
+  const targetPlanet = useMemo(() => scene.getObjectByName(EARTH_NODE_NAME) ?? null, [scene]);
+  const star = useMemo(() => scene.getObjectByName(STAR_NODE_NAME) ?? null, [scene]);
+  const orbitRoots = useMemo(() => {
+    const roots: THREE.Object3D[] = [];
+    scene.traverse((object) => {
+      if (object.name.startsWith("Orbit_TRAPPIST_1")) roots.push(object);
+    });
+    return roots;
+  }, [scene]);
+  const orbitTails = useMemo(() => {
+    const tails: THREE.Object3D[] = [];
+    scene.traverse((object) => {
+      if (object.name.toLowerCase().includes("orbit_tail")) tails.push(object);
+    });
+    return tails;
+  }, [scene]);
+
+  useEffect(() => {
+    if (!targetPlanet) {
+      throw new Error(`Planet model is missing the "${EARTH_NODE_NAME}" node.`);
+    }
+
+    targetPlanet.scale.setScalar(PLANET_VISUAL_SCALE);
+    if (star) star.scale.setScalar(SUN_VISUAL_SCALE);
+  }, [star, targetPlanet]);
+
+  useEffect(() => {
+    onModelReady();
+  }, [onModelReady]);
+
+  useEffect(() => {
+    if (!star) return;
+
+    const bounds = new THREE.Box3().setFromObject(star);
+    const size = bounds.getSize(new THREE.Vector3());
+    const radius = Math.max(size.x, size.y, size.z) / (2 * Math.max(star.scale.x, 0.001));
+    const texture = createSunGlowTexture();
+    const material = new THREE.SpriteMaterial({
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      map: texture,
+      opacity: 1.25,
+      toneMapped: false,
+      transparent: true,
+    });
+    const glow = new THREE.Sprite(material);
+    glow.name = "SunCoronaGlow";
+    glow.scale.set(4.8, 4.8, 1);
+    star.add(glow);
+
+    const flares = Array.from({ length: 10 }, (_, index) => {
+      const angle = (index / 10) * Math.PI * 2;
+      const scaleX = radius * (0.62 + (index % 3) * 0.12);
+      const scaleY = radius * (0.18 + (index % 2) * 0.05);
+      const flareMaterial = new THREE.SpriteMaterial({
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        map: texture,
+        opacity: 0.82,
+        rotation: angle,
+        toneMapped: false,
+        transparent: true,
+      });
+      const sprite = new THREE.Sprite(flareMaterial);
+      sprite.name = `SunFlare_${index + 1}`;
+      sprite.position.set(Math.cos(angle) * radius * 0.82, Math.sin(angle) * radius * 0.82, 0);
+      sprite.scale.set(scaleX, scaleY, 1);
+      star.add(sprite);
+      return { sprite, scaleX, scaleY, phase: index * 0.73 };
+    });
+
+    const flareLight = new THREE.PointLight(0xff762e, 84, 42, 2);
+    star.add(flareLight);
+    sunGlowRef.current = glow;
+    sunFlaresRef.current = flares;
+
+    return () => {
+      star.remove(glow);
+      star.remove(flareLight);
+      flares.forEach(({ sprite }) => {
+        star.remove(sprite);
+        sprite.material.dispose();
+      });
+      material.dispose();
+      texture.dispose();
+      sunGlowRef.current = null;
+      sunFlaresRef.current = [];
+    };
+  }, [star]);
+
+  useEffect(() => {
+    const maxAnisotropy = Math.min(gl.capabilities.getMaxAnisotropy(), 16);
+    scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => {
+        if (!material.map) return;
+        material.map.anisotropy = maxAnisotropy;
+        material.map.needsUpdate = true;
+      });
+    });
+  }, [gl, scene]);
+
+  useEffect(() => {
+    if (phase !== "zooming") return;
+    zoomElapsed.current = 0;
+    zoomComplete.current = false;
+    zoomStartCamera.current.copy(camera.position);
+    zoomStartLookAt.current.copy(lookAt.current);
+  }, [camera, phase]);
+
+  useEffect(() => {
+    const planetRoots = orbitRoots.filter((root) => root.name.startsWith("Orbit_TRAPPIST_1"));
+    planetRoots.forEach((root) => {
+      root.visible = phase !== "switching" || isWithinPlanet(targetPlanet ?? scene, root);
+    });
+    orbitTails.forEach((tail) => {
+      tail.visible = false;
+    });
+    if (star) star.visible = phase !== "switching";
+    if (orbitPathsRef.current) orbitPathsRef.current.visible = phase !== "switching";
+  }, [orbitRoots, orbitTails, phase, scene, star, targetPlanet]);
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    targetPlanet?.getWorldPosition(targetPosition.current);
+
+    if (phase === "zooming" || phase === "switching") {
+      desiredLookAt.current.set(
+        targetPosition.current.x - 0.14,
+        targetPosition.current.y,
+        targetPosition.current.z,
+      );
+      desiredCamera.current.copy(desiredLookAt.current).add(new THREE.Vector3(0, 0, 0.62));
+
+      if (phase === "zooming") {
+        zoomElapsed.current = Math.min(zoomElapsed.current + dt, 1.8);
+        const progress = zoomElapsed.current / 1.8;
+        const eased = progress * progress * (3 - 2 * progress);
+        camera.position.lerpVectors(zoomStartCamera.current, desiredCamera.current, eased);
+        lookAt.current.lerpVectors(zoomStartLookAt.current, desiredLookAt.current, eased);
+        if (progress === 1 && !zoomComplete.current) {
+          zoomComplete.current = true;
+          onZoomComplete([
+            targetPosition.current.x,
+            targetPosition.current.y,
+            targetPosition.current.z,
+          ]);
+        }
+      } else {
+        const cameraEase = 1 - Math.exp(-4.2 * dt);
+        camera.position.lerp(desiredCamera.current, cameraEase);
+        lookAt.current.lerp(desiredLookAt.current, cameraEase);
+      }
+    } else {
+      desiredLookAt.current.set(0.9, 0, 0);
+      desiredCamera.current.set(0.9, 0.45, 6);
+      const cameraEase = 1 - Math.exp(-2.4 * dt);
+      camera.position.lerp(desiredCamera.current, cameraEase);
+      lookAt.current.lerp(desiredLookAt.current, cameraEase);
+    }
+    camera.lookAt(lookAt.current);
+
+    if (modelRef.current && !zoomComplete.current) modelRef.current.rotation.y += dt * 0.035;
+
+    if (sunGlowRef.current) {
+      const pulse = 1 + Math.sin(performance.now() * 0.0014) * 0.045;
+      sunGlowRef.current.scale.set(4.8 * pulse, 4.8 * pulse, 1);
+      sunGlowRef.current.material.opacity = 1.25 + (pulse - 1) * 1.8;
+    }
+
+    const flareTime = performance.now() * 0.0018;
+    sunFlaresRef.current.forEach(({ sprite, scaleX, scaleY, phase }) => {
+      const pulse = 1 + Math.sin(flareTime + phase) * 0.16;
+      sprite.scale.set(scaleX * pulse, scaleY * (1 + Math.cos(flareTime * 0.76 + phase) * 0.22), 1);
+      sprite.material.opacity = 0.7 + (pulse - 1) * 1.4;
+    });
+
+    if (haloRef.current && targetPlanet) {
+      haloRef.current.position.copy(targetPosition.current);
+      const isFocusing = phase === "zooming" || phase === "switching";
+      const haloScale = isFocusing ? 1.06 : 0;
+      haloRef.current.scale.setScalar(
+        THREE.MathUtils.damp(haloRef.current.scale.x, haloScale, 7, dt),
+      );
+    }
+  });
+
+  return (
+    <>
+      <group position={[-1.85, 0, 0]}>
+        <group ref={modelRef}>
+          <group ref={orbitPathsRef}>
+            <OrbitPaths />
+          </group>
+          <primitive dispose={null} object={scene} />
+        </group>
+      </group>
+      <mesh ref={haloRef} visible>
+        <sphereGeometry args={[0.062, 24, 24]} />
+        <meshBasicMaterial
+          color="#54c9ff"
+          depthWrite={false}
+          opacity={phase === "zooming" || phase === "switching" ? 0.12 : 0}
+          side={THREE.BackSide}
+          toneMapped={false}
+          transparent
+        />
+      </mesh>
+    </>
+  );
+}
+
+export default function EntranceScene({
+  onFocusPlanet,
+  onZoomComplete,
+  phase,
+}: EntranceSceneProps) {
+  const isExiting = phase === "switching";
+  const isZooming = phase === "zooming";
+  const [planetReady, setPlanetReady] = useState(false);
+  const { progress } = useProgress();
+  const markPlanetReady = useCallback(() => setPlanetReady(true), []);
+  const isPlanetLoading = !planetReady;
+
+  return (
+    <>
+      <Canvas
+        className={`entrance-canvas ${isExiting ? "is-exiting" : ""}`}
+        camera={{ fov: 40, near: 0.05, far: 100, position: [0.9, 0.45, 6] }}
+        dpr={[1, 1.5]}
+        gl={{ alpha: true, antialias: false, powerPreference: "high-performance" }}
+        onCreated={({ gl: renderer }) => {
+          renderer.outputColorSpace = THREE.SRGBColorSpace;
+          renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          renderer.toneMappingExposure = 1.35;
+        }}
+      >
+        <SpaceEnvironment />
+        <Suspense fallback={null}>
+          <PlanetSystem
+            onModelReady={markPlanetReady}
+            onZoomComplete={onZoomComplete}
+            phase={phase}
+          />
+        </Suspense>
+      </Canvas>
+      <section
+        aria-label="Entrance ke presentasi"
+        aria-hidden={isExiting}
+        className={`entrance-overlay entrance-${phase} ${isExiting ? "is-exiting" : ""}`}
+      >
+        <header className="entrance-navbar">
+          <a className="entrance-brand" href="#home" aria-label="GradAsi — kembali ke awal">
+            <span className="entrance-brand-mark">G</span>
+            <span>
+              GRADASI <i>/</i> PLANETARY SYSTEM
+            </span>
+          </a>
+          <span className="entrance-status">
+            <i />
+            {isZooming
+              ? "LOCKING ON PLANET III"
+              : isPlanetLoading
+                ? `LOADING PLANET · ${Math.round(progress)}%`
+                : "SYSTEM ONLINE"}
+          </span>
+        </header>
+        {!isExiting && (
+          <button
+            aria-label="Fokuskan kamera ke planet ketiga"
+            className="entrance-instruction"
+            onClick={onFocusPlanet}
+            disabled={isZooming || isPlanetLoading}
+            type="button"
+          >
+            <span className="entrance-orbit-mark" />
+            <p>
+              {isZooming
+                ? "Focusing on the third planet..."
+                : isPlanetLoading
+                  ? "Preparing the planetary system..."
+                  : "Select the third planet to continue"}
+            </p>
+            <span>
+              {isZooming
+                ? "LOADING · EARTH MODEL"
+                : isPlanetLoading
+                  ? `PLANET MODEL · ${Math.round(progress)}%`
+                  : "TRAPPIST-1 SYSTEM · 7 WORLDS"}
+            </span>
+          </button>
+        )}
+        <footer className="entrance-footer">
+          <span>INTERACTIVE PLANETARY STUDY</span>
+          <span>06°56′ S&nbsp;&nbsp; 107°36′ E</span>
+        </footer>
+      </section>
+    </>
+  );
+}
+
+export function EarthFocusOverlay({ onEnterPresentation }: { onEnterPresentation: () => void }) {
+  return (
+    <section aria-label="Earth in focus" className="entrance-overlay entrance-focused">
+      <header className="entrance-navbar">
+        <a className="entrance-brand" href="#home" aria-label="GradAsi — kembali ke awal">
+          <span className="entrance-brand-mark">G</span>
+          <span>
+            GRADASI <i>/</i> PLANETARY SYSTEM
+          </span>
+        </a>
+        <span className="entrance-status">
+          <i />
+          EARTH IN FOCUS
+        </span>
+      </header>
+      <div className="entrance-copy">
+        <p className="entrance-eyebrow">A HOME WORTH PROTECTING · 03</p>
+        <h1>
+          One planet.
+          <br />
+          <em>One shared future.</em>
+        </h1>
+        <p className="entrance-description">Explore the dynamic state of our planet.</p>
+        <button className="entrance-cta" onClick={onEnterPresentation}>
+          Save The Earth <span aria-hidden="true">↗</span>
+        </button>
+        <span className="entrance-footnote">SIDANG KONVERSI KKN TEMATIK · GRADASI</span>
+      </div>
+      <footer className="entrance-footer">
+        <span>INTERACTIVE PLANETARY STUDY</span>
+        <span>06°56′ S&nbsp;&nbsp; 107°36′ E</span>
+      </footer>
+    </section>
+  );
+}

@@ -4,6 +4,11 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 type ThreeBackgroundProps = {
   activeSlide: number;
+  focusEarth?: boolean;
+  earthHandoffPosition?: readonly [number, number, number];
+  revealEarth?: boolean;
+  onEarthError?: () => void;
+  onEarthReady?: () => void;
 };
 
 type CameraCue = {
@@ -12,9 +17,9 @@ type CameraCue = {
   lookAtTarget: readonly [number, number, number];
 };
 
-const EARTH_MODEL_PATH = "/models/scene-models.glb";
+const EARTH_MODEL_PATH = `${import.meta.env.BASE_URL}models/scene-models.glb`;
 const EARTH_DIAMETER = 7.4;
-const DUST_PARTICLE_COUNT = 560;
+const DUST_PARTICLE_COUNT = 360;
 
 type OrbitBeacon = {
   radius: number;
@@ -65,6 +70,19 @@ const SLIDE_CUES: readonly CameraCue[] = [
     earthRotation: [-0.08, -0.2, 0],
   },
 ];
+
+const EARTH_FOCUS_CUE: CameraCue = {
+  cameraPosition: [0, 0.3, 10.5],
+  lookAtTarget: [-4, 0, 0],
+  earthRotation: [0.08, -0.12, 0],
+};
+const EARTH_HANDOFF_CUE: CameraCue = {
+  cameraPosition: [0, 0.3, 0.62],
+  lookAtTarget: [0, 0, 0],
+  earthRotation: [0.08, -0.12, 0],
+};
+const EARTH_HANDOFF_SCALE = 0.024;
+const EARTH_REVEAL_DURATION = 1.35;
 
 function lerpAngle(current: number, target: number, alpha: number) {
   const difference =
@@ -273,10 +291,27 @@ function disposeObject(root: THREE.Object3D) {
   materials.forEach((material) => material.dispose());
 }
 
-export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
+export default function ThreeBackground({
+  activeSlide,
+  focusEarth = false,
+  earthHandoffPosition,
+  revealEarth = false,
+  onEarthError,
+  onEarthReady,
+}: ThreeBackgroundProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const slideRef = useRef(activeSlide);
+  const focusRef = useRef(focusEarth);
+  const revealRef = useRef(revealEarth);
+  const handoffPositionRef = useRef(new THREE.Vector3());
   slideRef.current = activeSlide;
+  focusRef.current = focusEarth;
+  revealRef.current = revealEarth;
+  if (earthHandoffPosition) {
+    handoffPositionRef.current.fromArray(earthHandoffPosition);
+  } else {
+    handoffPositionRef.current.set(0, 0, 0);
+  }
 
   const layer =
     typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("layer");
@@ -289,11 +324,12 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
     try {
       renderer = new THREE.WebGLRenderer({
         alpha: true,
-        antialias: true,
+        antialias: false,
         powerPreference: "low-power",
       });
     } catch (error) {
       console.error("Three.js background could not initialize WebGL.", error);
+      onEarthError?.();
       return;
     }
 
@@ -301,7 +337,7 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
     let mixer: THREE.AnimationMixer | null = null;
     let hasModelAnimation = false;
 
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setClearColor(0x070b14, 0);
@@ -318,7 +354,15 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
       0.1,
       120,
     );
-    camera.position.set(...SLIDE_CUES[0].cameraPosition);
+    if (focusEarth && !revealEarth) {
+      camera.position.set(
+        handoffPositionRef.current.x - 0.14,
+        handoffPositionRef.current.y,
+        handoffPositionRef.current.z + EARTH_HANDOFF_CUE.cameraPosition[2],
+      );
+    } else {
+      camera.position.set(...(focusEarth ? EARTH_FOCUS_CUE : SLIDE_CUES[0]).cameraPosition);
+    }
 
     scene.add(new THREE.AmbientLight(0x71819b, 0.36));
     const warmKeyLight = new THREE.DirectionalLight(0xffd69a, 2.5);
@@ -338,14 +382,21 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
     const { system: orbitalSystem, beacons } = createOrbitalSystem();
     earthOrientation.add(orbitalSystem);
     scene.add(dustField);
-    const earthModelPath =
-      document.getElementById("embedded-earth-model")?.textContent?.trim() || EARTH_MODEL_PATH;
+    const earthModelPath = EARTH_MODEL_PATH;
 
     const pointer = new THREE.Vector2();
     const smoothPointer = new THREE.Vector2();
     const desiredCameraPosition = new THREE.Vector3();
     const desiredLookAt = new THREE.Vector3();
     const smoothLookAt = new THREE.Vector3();
+    const handoffCameraPosition = new THREE.Vector3();
+    const focusCameraPosition = new THREE.Vector3(...EARTH_FOCUS_CUE.cameraPosition);
+    const handoffLookAt = new THREE.Vector3();
+    const focusLookAt = new THREE.Vector3(...EARTH_FOCUS_CUE.lookAtTarget);
+    let earthModelRoot: THREE.Group | null = null;
+    let earthModelBaseScale = 1;
+    const earthModelCenterOffset = new THREE.Vector3();
+    const earthOrigin = new THREE.Vector3();
     const onPointerMove = (event: PointerEvent) => {
       pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
       pointer.y = 1 - (event.clientY / window.innerHeight) * 2;
@@ -354,7 +405,7 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
-      const nextPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+      const nextPixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
       renderer.setPixelRatio(nextPixelRatio);
       dustField.material.uniforms.uPixelRatio.value = nextPixelRatio;
     };
@@ -378,16 +429,23 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
         const maxDimension = Math.max(size.x, size.y, size.z);
         if (bounds.isEmpty() || !Number.isFinite(maxDimension) || maxDimension <= 0) {
           console.error(`Earth model at ${earthModelPath} has no usable geometry.`);
+          onEarthError?.();
           disposeObject(model);
           return;
         }
 
         const scale = EARTH_DIAMETER / maxDimension;
         const normalizedModel = new THREE.Group();
-        normalizedModel.scale.setScalar(scale);
-        normalizedModel.position.copy(center).multiplyScalar(-scale);
+        earthModelBaseScale = scale;
+        const initialRevealProgress = focusRef.current && !revealRef.current ? 0 : 1;
+        const initialEarthScale =
+          EARTH_HANDOFF_SCALE + (1 - EARTH_HANDOFF_SCALE) * initialRevealProgress;
+        normalizedModel.scale.setScalar(scale * initialEarthScale);
+        earthModelCenterOffset.copy(center).multiplyScalar(-scale);
+        normalizedModel.position.copy(earthModelCenterOffset).multiplyScalar(initialEarthScale);
         normalizedModel.add(model);
         earthSpin.add(normalizedModel);
+        earthModelRoot = normalizedModel;
 
         model.traverse((object) => {
           if (!(object instanceof THREE.Mesh)) return;
@@ -419,12 +477,14 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
           gltf.animations.forEach((clip) => mixer?.clipAction(clip).play());
         }
         host.dataset.earthReady = "true";
+        onEarthReady?.();
       },
       undefined,
       (error) => {
         if (!mounted) return;
         console.error(`Unable to load the Earth model from ${earthModelPath}.`, error);
         host.dataset.earthError = "true";
+        onEarthError?.();
       },
     );
 
@@ -433,25 +493,66 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
     let previousFrame = performance.now();
     let elapsed = 0;
     let earthDrift = 0;
+    let revealStartedAt: number | null = revealEarth || !focusEarth ? 0 : null;
+    let revealProgress = revealEarth || !focusEarth ? 1 : 0;
+    let revealHasStarted = revealEarth || !focusEarth;
     const animate = (now: number) => {
       animationFrame = window.requestAnimationFrame(animate);
       const delta = Math.min((now - previousFrame) / 1000, 0.05);
       previousFrame = now;
       elapsed += delta;
-      const cue = SLIDE_CUES[slideRef.current] ?? SLIDE_CUES[0];
+      handoffCameraPosition.set(
+        handoffPositionRef.current.x - 0.14,
+        handoffPositionRef.current.y,
+        handoffPositionRef.current.z + EARTH_HANDOFF_CUE.cameraPosition[2],
+      );
+      handoffLookAt.set(
+        handoffPositionRef.current.x - 0.14,
+        handoffPositionRef.current.y,
+        handoffPositionRef.current.z,
+      );
+      earthOrientation.position.lerpVectors(
+        handoffPositionRef.current,
+        earthOrigin,
+        revealProgress,
+      );
+      if (!revealHasStarted && revealRef.current) {
+        revealHasStarted = true;
+        revealStartedAt = elapsed;
+      }
+      if (revealHasStarted && revealProgress < 1) {
+        const progress = THREE.MathUtils.clamp(
+          (elapsed - (revealStartedAt ?? elapsed)) / EARTH_REVEAL_DURATION,
+          0,
+          1,
+        );
+        revealProgress = progress * progress * (3 - 2 * progress);
+        const earthScale = EARTH_HANDOFF_SCALE + (1 - EARTH_HANDOFF_SCALE) * revealProgress;
+        earthModelRoot?.scale.setScalar(earthModelBaseScale * earthScale);
+        earthModelRoot?.position.copy(earthModelCenterOffset).multiplyScalar(earthScale);
+      }
+      const cue = focusRef.current
+        ? EARTH_FOCUS_CUE
+        : (SLIDE_CUES[slideRef.current] ?? SLIDE_CUES[0]);
       const motionScale = reducedMotion ? 0.18 : 1;
       const cameraEase = 1 - Math.exp(-(reducedMotion ? 5.5 : 2.8) * delta);
       const rotationEase = 1 - Math.exp(-2.4 * delta);
 
       smoothPointer.lerp(pointer, 1 - Math.exp(-3.2 * delta));
-      desiredCameraPosition.set(...cue.cameraPosition);
+      if (focusRef.current) {
+        desiredCameraPosition.copy(handoffCameraPosition).lerp(focusCameraPosition, revealProgress);
+        desiredLookAt.copy(handoffLookAt).lerp(focusLookAt, revealProgress);
+      } else {
+        desiredCameraPosition.set(...cue.cameraPosition);
+        desiredLookAt.set(...cue.lookAtTarget);
+      }
       desiredCameraPosition.x += smoothPointer.x * 0.28;
       desiredCameraPosition.y += smoothPointer.y * 0.18;
-      desiredLookAt.set(...cue.lookAtTarget);
       desiredLookAt.x += smoothPointer.x * 0.12;
       desiredLookAt.y += smoothPointer.y * 0.08;
-      camera.position.lerp(desiredCameraPosition, cameraEase);
-      smoothLookAt.lerp(desiredLookAt, cameraEase);
+      const focusEase = focusRef.current && revealHasStarted ? 1 : cameraEase;
+      camera.position.lerp(desiredCameraPosition, focusEase);
+      smoothLookAt.lerp(desiredLookAt, focusEase);
       camera.lookAt(smoothLookAt);
 
       if (!hasModelAnimation) earthDrift += delta * 0.012 * motionScale;
@@ -513,6 +614,10 @@ export default function ThreeBackground({ activeSlide }: ThreeBackgroundProps) {
       aria-hidden="true"
       className="three-background bg-layer fixed inset-0 z-0 pointer-events-none"
       ref={hostRef}
+      style={{
+        opacity: focusEarth && !revealEarth ? 0 : 1,
+        transition: "opacity 1.35s cubic-bezier(0.2, 0.7, 0.2, 1)",
+      }}
     />
   );
 }

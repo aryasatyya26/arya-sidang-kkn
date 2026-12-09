@@ -1,0 +1,20 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Start presentation preview",
+			"type": "shell",
+			"command": "pnpm",
+			"args": [
+				"dev",
+				"--",
+				"--host",
+				"0.0.0.0",
+				"--port",
+				"8443"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		}
+	]
+}

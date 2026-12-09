@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ThreeBackground from "./ThreeBackground";
+import EntranceScene, { EarthFocusOverlay } from "./EntranceScene";
 
 type IconName =
   | "arrow-left"
@@ -195,7 +196,7 @@ function AnimatedNumber({
   );
 }
 
-const dustParticles = Array.from({ length: 30 }, (_, index) => ({
+const dustParticles = Array.from({ length: 14 }, (_, index) => ({
   delay: `${-(index * 1.37) % 15}s`,
   duration: `${12 + (index % 7) * 2.4}s`,
   left: `${(index * 37 + 11) % 100}%`,
@@ -325,7 +326,9 @@ function CoverSlide({ goTo }: { goTo: (index: number) => void }) {
           </div>
         </div>
       </aside>
-      <p className="cover-footnote">UNIVERSITAS — PROGRAM STUDI BISNIS DIGITAL</p>
+      <p className="cover-footnote">
+        UNIVERSITAS KEBANGSAAN REPUBLIK INDONESIA — PROGRAM STUDI BISNIS DIGITAL
+      </p>
     </section>
   );
 }
@@ -1075,6 +1078,20 @@ export default function App() {
     const slide = Number(new URLSearchParams(window.location.search).get("slide"));
     return Number.isInteger(slide) && slide >= 1 && slide <= total ? slide - 1 : 0;
   });
+  const [entrancePhase, setEntrancePhase] = useState<
+    "system" | "zoomingToPlanet" | "switchingToEarth" | "focused" | "presentation"
+  >(() => {
+    if (typeof window === "undefined") return "presentation";
+    const params = new URLSearchParams(window.location.search);
+    return params.has("slide") || params.has("layer") || params.get("export") === "ppt"
+      ? "presentation"
+      : "system";
+  });
+  const [planetZoomComplete, setPlanetZoomComplete] = useState(false);
+  const [earthModelReady, setEarthModelReady] = useState(false);
+  const [earthHandoffPosition, setEarthHandoffPosition] = useState<
+    readonly [number, number, number] | null
+  >(null);
   const layer =
     typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("layer");
   const exportPpt =
@@ -1093,6 +1110,24 @@ export default function App() {
     };
   }, [layer]);
 
+  useEffect(() => {
+    if (
+      entrancePhase !== "zoomingToPlanet" ||
+      !planetZoomComplete ||
+      !earthModelReady ||
+      !earthHandoffPosition
+    ) {
+      return;
+    }
+    setEntrancePhase("switchingToEarth");
+  }, [earthHandoffPosition, earthModelReady, entrancePhase, planetZoomComplete]);
+
+  useEffect(() => {
+    if (entrancePhase !== "switchingToEarth") return;
+    const timeout = window.setTimeout(() => setEntrancePhase("focused"), 1350);
+    return () => window.clearTimeout(timeout);
+  }, [entrancePhase]);
+
   const goTo = useCallback((index: number) => {
     const safe = Math.max(0, Math.min(total - 1, index));
     setCurrent(safe);
@@ -1100,6 +1135,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (entrancePhase !== "presentation") return;
       if (event.key === "ArrowRight" || event.key === "PageDown" || event.key === " ") {
         event.preventDefault();
         goTo(current + 1);
@@ -1113,7 +1149,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [current, goTo]);
+  }, [current, entrancePhase, goTo]);
 
   const slide = useMemo(() => {
     switch (current) {
@@ -1160,79 +1196,125 @@ export default function App() {
       target.style.setProperty("--glow-x", `${x * 100}%`);
       target.style.setProperty("--glow-y", `${y * 100}%`);
     }
-
-    const magneticTarget = (event.target as HTMLElement).closest<HTMLElement>(".nav-magnetic");
-    if (magneticTarget) {
-      const bounds = magneticTarget.getBoundingClientRect();
-      magneticTarget.style.setProperty(
-        "--magnetic-x",
-        `${Math.max(-5, Math.min(5, (event.clientX - (bounds.left + bounds.width / 2)) * 0.16))}px`,
-      );
-      magneticTarget.style.setProperty(
-        "--magnetic-y",
-        `${Math.max(-5, Math.min(5, (event.clientY - (bounds.top + bounds.height / 2)) * 0.16))}px`,
-      );
-    }
   };
 
   return (
     <main
-      className={`presentation-shell export-layer-${layer ?? "normal"}`}
+      className={`presentation-shell ${entrancePhase !== "presentation" ? "has-entrance" : ""} export-layer-${layer ?? "normal"}`}
       onPointerMove={handlePointerMove}
     >
-      <ThreeBackground activeSlide={current} />
-      <div
-        className={`deck-frame export-layer-${layer ?? "normal"}`}
-        data-slide-number={current + 1}
-      >
-        <AmbientBackground />
-        <div className="slide-stage" key={current}>
-          {slide}
-        </div>
-        {!exportPpt && (
-          <nav className="floating-nav" aria-label="Navigasi slide">
-            <div className="nav-signature">
-              <Icon name="leaf" size={14} />
-              <span>GRADASI</span>
-            </div>
-            <button
-              className="nav-arrow nav-prev nav-magnetic"
-              aria-label="Slide sebelumnya"
-              disabled={current === 0}
-              onClick={() => goTo(current - 1)}
-            >
-              <Icon name="arrow-left" size={18} />
-            </button>
-            <div className="chapter-nav">
-              {chapters.map((chapter, index) => (
-                <button
-                  aria-current={index === current ? "page" : undefined}
-                  aria-label={`Buka ${chapter}, slide ${index + 1}`}
-                  className={`${index === current ? "active" : ""} nav-magnetic`}
-                  key={chapter}
-                  onClick={() => goTo(index)}
-                >
-                  <span>{String(index + 1).padStart(2, "0")}</span>
-                  <strong>{chapter}</strong>
-                </button>
-              ))}
-            </div>
-            <span className="slide-count">
-              <strong>{String(current + 1).padStart(2, "0")}</strong> /{" "}
-              {String(total).padStart(2, "0")}
-            </span>
-            <button
-              className="nav-arrow nav-next nav-magnetic"
-              aria-label="Slide berikutnya"
-              disabled={current === total - 1}
-              onClick={() => goTo(current + 1)}
-            >
-              <Icon name="arrow-right" size={18} />
-            </button>
-            <i className="nav-progress" style={{ width: `${((current + 1) / total) * 100}%` }} />
-          </nav>
+      {(exportPpt ||
+        layer !== null ||
+        entrancePhase === "zoomingToPlanet" ||
+        entrancePhase === "switchingToEarth" ||
+        entrancePhase === "focused" ||
+        entrancePhase === "presentation") && (
+        <ThreeBackground
+          activeSlide={current}
+          focusEarth={!exportPpt && layer === null && entrancePhase !== "presentation"}
+          earthHandoffPosition={earthHandoffPosition ?? undefined}
+          revealEarth={
+            !exportPpt &&
+            layer === null &&
+            (entrancePhase === "switchingToEarth" || entrancePhase === "focused")
+          }
+          onEarthError={
+            entrancePhase === "zoomingToPlanet"
+              ? () => {
+                  setEntrancePhase("system");
+                  setPlanetZoomComplete(false);
+                  setEarthModelReady(false);
+                  setEarthHandoffPosition(null);
+                }
+              : undefined
+          }
+          onEarthReady={
+            entrancePhase === "zoomingToPlanet" ? () => setEarthModelReady(true) : undefined
+          }
+        />
+      )}
+      {!exportPpt &&
+        layer === null &&
+        (entrancePhase === "system" ||
+          entrancePhase === "zoomingToPlanet" ||
+          entrancePhase === "switchingToEarth") && (
+          <EntranceScene
+            phase={
+              entrancePhase === "zoomingToPlanet"
+                ? "zooming"
+                : entrancePhase === "switchingToEarth"
+                  ? "switching"
+                  : "system"
+            }
+            onFocusPlanet={() => {
+              setPlanetZoomComplete(false);
+              setEarthModelReady(false);
+              setEarthHandoffPosition(null);
+              setEntrancePhase("zoomingToPlanet");
+            }}
+            onZoomComplete={(position) => {
+              setEarthHandoffPosition(position);
+              setPlanetZoomComplete(true);
+            }}
+          />
         )}
-      </div>
+      {!exportPpt && layer === null && entrancePhase === "focused" && (
+        <EarthFocusOverlay onEnterPresentation={() => setEntrancePhase("presentation")} />
+      )}
+      {entrancePhase === "presentation" && (
+        <div
+          className={`deck-frame ${exportPpt || layer !== null ? "" : "deck-from-entrance"} export-layer-${layer ?? "normal"}`}
+          data-slide-number={current + 1}
+        >
+          <AmbientBackground />
+          <div className="slide-stage" key={current}>
+            {slide}
+          </div>
+          {!exportPpt && (
+            <nav className="floating-nav" aria-label="Navigasi slide">
+              <div className="nav-signature">
+                <Icon name="leaf" size={14} />
+                <span>GRADASI</span>
+              </div>
+              <button
+                className="nav-arrow nav-prev"
+                aria-label="Slide sebelumnya"
+                disabled={current === 0}
+                onClick={() => goTo(current - 1)}
+              >
+                <Icon name="arrow-left" size={18} />
+              </button>
+              <div className="chapter-nav">
+                {chapters.map((chapter, index) => (
+                  <button
+                    aria-current={index === current ? "page" : undefined}
+                    aria-label={`Buka ${chapter}, slide ${index + 1}`}
+                    className={index === current ? "active" : ""}
+                    key={chapter}
+                    onClick={() => goTo(index)}
+                  >
+                    <span>{String(index + 1).padStart(2, "0")}</span>
+                    <strong>{chapter}</strong>
+                  </button>
+                ))}
+              </div>
+              <span className="slide-count">
+                <strong>{String(current + 1).padStart(2, "0")}</strong> /{" "}
+                {String(total).padStart(2, "0")}
+              </span>
+              <button
+                className="nav-arrow nav-next"
+                aria-label="Slide berikutnya"
+                disabled={current === total - 1}
+                onClick={() => goTo(current + 1)}
+              >
+                <Icon name="arrow-right" size={18} />
+              </button>
+              <i className="nav-progress" style={{ width: `${((current + 1) / total) * 100}%` }} />
+            </nav>
+          )}
+        </div>
+      )}
     </main>
   );
 }
