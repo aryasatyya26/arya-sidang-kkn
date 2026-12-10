@@ -16,7 +16,8 @@ type CameraCue = {
   lookAtTarget: readonly [number, number, number];
 };
 
-const EARTH_MODEL_PATH = `${import.meta.env.BASE_URL}models/scene-models.glb`;
+const EARTH_MODEL_PATH = `${import.meta.env.BASE_URL}models/scene-models.glb?v=2`;
+const EARTH_ALBEDO_PATH = `${import.meta.env.BASE_URL}models/earth-albedo.jpg?v=2`;
 const EARTH_DIAMETER = 7.4;
 const DUST_PARTICLE_COUNT = 360;
 let earthModelPromise: ReturnType<GLTFLoader["loadAsync"]> | null = null;
@@ -98,6 +99,105 @@ function lerpAngle(current: number, target: number, alpha: number) {
   const difference =
     THREE.MathUtils.euclideanModulo(target - current + Math.PI, Math.PI * 2) - Math.PI;
   return current + difference * alpha;
+}
+
+function createEarthPlaceholderTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Unable to create the Earth loading texture.");
+
+  const ocean = context.createLinearGradient(0, 0, 512, 256);
+  ocean.addColorStop(0, "#287fb0");
+  ocean.addColorStop(0.55, "#155d94");
+  ocean.addColorStop(1, "#0b3d72");
+  context.fillStyle = ocean;
+  context.fillRect(0, 0, 512, 256);
+
+  const continents = [
+    [
+      [42, 48],
+      [72, 36],
+      [101, 42],
+      [126, 62],
+      [116, 77],
+      [139, 91],
+      [121, 112],
+      [98, 102],
+      [83, 125],
+      [68, 109],
+      [52, 94],
+      [38, 72],
+    ],
+    [
+      [126, 112],
+      [151, 119],
+      [163, 145],
+      [153, 169],
+      [148, 193],
+      [134, 216],
+      [123, 194],
+      [119, 169],
+      [111, 145],
+    ],
+    [
+      [223, 67],
+      [244, 56],
+      [261, 70],
+      [258, 91],
+      [244, 111],
+      [236, 136],
+      [220, 159],
+      [209, 137],
+      [212, 110],
+      [202, 91],
+    ],
+    [
+      [245, 58],
+      [277, 43],
+      [319, 46],
+      [351, 58],
+      [386, 57],
+      [421, 76],
+      [411, 96],
+      [379, 102],
+      [361, 122],
+      [331, 113],
+      [304, 126],
+      [278, 108],
+      [258, 94],
+    ],
+    [
+      [369, 157],
+      [397, 149],
+      [421, 164],
+      [417, 181],
+      [395, 190],
+      [376, 179],
+    ],
+  ];
+  continents.forEach((points, index) => {
+    context.beginPath();
+    points.forEach(([x, y], pointIndex) => {
+      if (pointIndex === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    });
+    context.closePath();
+    context.fillStyle = index % 2 === 0 ? "#70a765" : "#8a9e60";
+    context.fill();
+    context.strokeStyle = "rgba(186, 190, 122, 0.48)";
+    context.lineWidth = 2;
+    context.stroke();
+  });
+
+  context.fillStyle = "rgba(226, 237, 239, 0.72)";
+  context.fillRect(0, 0, 512, 9);
+  context.fillRect(0, 247, 512, 9);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 function createBokehTexture() {
@@ -388,6 +488,37 @@ export default function ThreeBackground({
     const earthSpin = new THREE.Group();
     earthOrientation.add(earthSpin);
     scene.add(earthOrientation);
+    const placeholderMaterial = new THREE.MeshStandardMaterial({
+      map: createEarthPlaceholderTexture(),
+      roughness: 0.92,
+    });
+    const placeholderEarth = new THREE.Mesh(
+      new THREE.SphereGeometry(EARTH_DIAMETER / 2, 48, 32),
+      placeholderMaterial,
+    );
+    placeholderEarth.name = "EarthLoadingFallback";
+    placeholderEarth.scale.setScalar(focusEarth && !revealEarth ? EARTH_HANDOFF_SCALE : 1);
+    earthSpin.add(placeholderEarth);
+    new THREE.TextureLoader().load(
+      EARTH_ALBEDO_PATH,
+      (texture) => {
+        if (!mounted || !placeholderEarth.parent) {
+          texture.dispose();
+          return;
+        }
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+        placeholderMaterial.map?.dispose();
+        placeholderMaterial.map = texture;
+        placeholderMaterial.needsUpdate = true;
+      },
+      undefined,
+      (error) =>
+        console.error(
+          `Unable to load the Earth fallback texture from ${EARTH_ALBEDO_PATH}.`,
+          error,
+        ),
+    );
 
     const bokehTexture = createBokehTexture();
     const dustField = createDustField(
@@ -460,6 +591,8 @@ export default function ThreeBackground({
         normalizedModel.add(model);
         earthSpin.add(normalizedModel);
         earthModelRoot = normalizedModel;
+        earthSpin.remove(placeholderEarth);
+        disposeObject(placeholderEarth);
 
         model.traverse((object) => {
           if (!(object instanceof THREE.Mesh)) return;
@@ -545,6 +678,7 @@ export default function ThreeBackground({
         const earthScale = EARTH_HANDOFF_SCALE + (1 - EARTH_HANDOFF_SCALE) * revealProgress;
         earthModelRoot?.scale.setScalar(earthModelBaseScale * earthScale);
         earthModelRoot?.position.copy(earthModelCenterOffset).multiplyScalar(earthScale);
+        if (placeholderEarth.parent) placeholderEarth.scale.setScalar(earthScale);
       }
       const cue = focusRef.current
         ? EARTH_FOCUS_CUE

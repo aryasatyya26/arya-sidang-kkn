@@ -20,7 +20,7 @@ type EntranceSceneProps = {
   phase: EntrancePhase;
 };
 
-const PLANET_MODEL_PATH = `${import.meta.env.BASE_URL}models/planet.glb`;
+const PLANET_MODEL_PATH = `${import.meta.env.BASE_URL}models/planet.glb?v=3`;
 // This node is the third planet after the star; change it if planet.glb uses another node name.
 const EARTH_NODE_NAME = "TRAPPIST_1d_13";
 const STAR_NODE_NAME = "TRAPPIST_1_0";
@@ -89,6 +89,54 @@ function OrbitPaths() {
         </lineLoop>
       ))}
     </>
+  );
+}
+
+const FALLBACK_PLANETS = [
+  { position: [1.18, 0.02, 0] as const, radius: 0.055, color: "#b76c43" },
+  { position: [1.72, -0.04, 0] as const, radius: 0.075, color: "#d9a56d" },
+  { position: [2.28, 0.025, 0] as const, radius: 0.085, color: "#2e83b8" },
+  { position: [2.82, -0.025, 0] as const, radius: 0.08, color: "#d4a47b" },
+  { position: [3.38, 0.04, 0] as const, radius: 0.095, color: "#b76b48" },
+  { position: [3.96, -0.03, 0] as const, radius: 0.08, color: "#d7c6a5" },
+  { position: [4.52, 0.02, 0] as const, radius: 0.07, color: "#aa7960" },
+] as const;
+
+function EntrancePlanetFallback({ isCompact }: { isCompact: boolean }) {
+  const sunRef = useRef<THREE.Mesh>(null);
+  const planetsRef = useRef<THREE.Group>(null);
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    if (sunRef.current) sunRef.current.rotation.y += dt * 0.08;
+    planetsRef.current?.children.forEach((planet, index) => {
+      planet.rotation.y += dt * (0.12 + index * 0.012);
+    });
+  });
+
+  return (
+    <group position={isCompact ? [-0.1, 0, 0] : [-1.85, 0, 0]} scale={isCompact ? 0.7 : 1}>
+      <OrbitPaths />
+      <mesh ref={sunRef}>
+        <sphereGeometry args={[0.78, 40, 32]} />
+        <meshStandardMaterial
+          color="#ffb951"
+          emissive="#ff7a22"
+          emissiveIntensity={1.2}
+          roughness={0.9}
+        />
+      </mesh>
+      <group ref={planetsRef}>
+        {FALLBACK_PLANETS.map(({ position, radius, color }, index) => (
+          <group key={index} position={position}>
+            <mesh>
+              <sphereGeometry args={[radius, 16, 12]} />
+              <meshStandardMaterial color={color} roughness={0.95} />
+            </mesh>
+          </group>
+        ))}
+      </group>
+    </group>
   );
 }
 
@@ -427,7 +475,7 @@ export default function EntranceScene({
   useEffect(() => {
     void preloadEarthModel().catch((error) => {
       console.error(
-        `Unable to preload the Earth model from ${import.meta.env.BASE_URL}models/scene-models.glb.`,
+        `Unable to preload the Earth model from ${import.meta.env.BASE_URL}models/scene-models.glb?v=2.`,
         error,
       );
     });
@@ -456,6 +504,7 @@ export default function EntranceScene({
         }}
       >
         <SpaceEnvironment />
+        {!planetReady && !isExiting && <EntrancePlanetFallback isCompact={isCompact} />}
         <Suspense fallback={null}>
           <PlanetSystem
             onModelReady={markPlanetReady}
