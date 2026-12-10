@@ -145,5 +145,6 @@
 *.nc                 filter=lfs diff=lfs merge=lfs -text
 *.mat                filter=lfs diff=lfs merge=lfs -text
 
-# Keep the small runtime texture available to static hosting as a regular file.
+# Keep runtime textures available to static hosting as regular files.
 public/models/earth-albedo.jpg -filter -diff -merge -text
+public/models/sun-albedo.jpg -filter -diff -merge -text

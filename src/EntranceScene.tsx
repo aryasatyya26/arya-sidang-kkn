@@ -20,12 +20,13 @@ type EntranceSceneProps = {
   phase: EntrancePhase;
 };
 
-const PLANET_MODEL_PATH = `${import.meta.env.BASE_URL}models/planet.glb?v=3`;
+const PLANET_MODEL_PATH = `${import.meta.env.BASE_URL}models/planet.glb?v=4`;
+const SUN_TEXTURE_PATH = `${import.meta.env.BASE_URL}models/sun-albedo.jpg?v=1`;
 // This node is the third planet after the star; change it if planet.glb uses another node name.
 const EARTH_NODE_NAME = "TRAPPIST_1d_13";
 const STAR_NODE_NAME = "TRAPPIST_1_0";
 const PLANET_VISUAL_SCALE = 1;
-const SUN_VISUAL_SCALE = 1.35;
+const SUN_VISUAL_SCALE = 0.88;
 const SHOOTING_STAR_STARTS = [
   [-5.2, 2.4, -1.2],
   [-2.4, -1.4, -2],
@@ -65,7 +66,7 @@ function createSunGlowTexture() {
 function OrbitPaths() {
   const geometries = useMemo(
     () =>
-      [1.45, 2.2, 2.95, 3.7].map((radius) => {
+      [1.24, 1.93, 2.6, 3.33].map((radius) => {
         const curve = new THREE.EllipseCurve(0, 0, radius, radius * 0.24, 0, Math.PI * 2);
         const points = curve
           .getPoints(160)
@@ -93,13 +94,13 @@ function OrbitPaths() {
 }
 
 const FALLBACK_PLANETS = [
-  { position: [1.18, 0.02, 0] as const, radius: 0.055, color: "#b76c43" },
-  { position: [1.72, -0.04, 0] as const, radius: 0.075, color: "#d9a56d" },
-  { position: [2.28, 0.025, 0] as const, radius: 0.085, color: "#2e83b8" },
-  { position: [2.82, -0.025, 0] as const, radius: 0.08, color: "#d4a47b" },
-  { position: [3.38, 0.04, 0] as const, radius: 0.095, color: "#b76b48" },
-  { position: [3.96, -0.03, 0] as const, radius: 0.08, color: "#d7c6a5" },
-  { position: [4.52, 0.02, 0] as const, radius: 0.07, color: "#aa7960" },
+  { position: [1.24, 0.02, 0] as const, radius: 0.055, color: "#b76c43" },
+  { position: [1.57, -0.04, 0] as const, radius: 0.075, color: "#d9a56d" },
+  { position: [1.93, 0.025, 0] as const, radius: 0.085, color: "#2e83b8" },
+  { position: [2.29, -0.025, 0] as const, radius: 0.08, color: "#d4a47b" },
+  { position: [2.6, 0.04, 0] as const, radius: 0.095, color: "#b76b48" },
+  { position: [2.95, -0.03, 0] as const, radius: 0.08, color: "#d7c6a5" },
+  { position: [3.33, 0.02, 0] as const, radius: 0.07, color: "#aa7960" },
 ] as const;
 
 function createFallbackSunTexture() {
@@ -116,27 +117,6 @@ function createFallbackSunTexture() {
   gradient.addColorStop(1, "#e65a22");
   context.fillStyle = gradient;
   context.fillRect(0, 0, 512, 256);
-
-  let seed = 41;
-  const random = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (let index = 0; index < 620; index += 1) {
-    const radius = 1 + random() * 7;
-    context.beginPath();
-    context.ellipse(
-      random() * 512,
-      random() * 256,
-      radius * 1.8,
-      radius,
-      random() * Math.PI,
-      0,
-      Math.PI * 2,
-    );
-    context.fillStyle = index % 2 === 0 ? "rgba(255, 238, 158, 0.12)" : "rgba(173, 47, 17, 0.11)";
-    context.fill();
-  }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -232,7 +212,9 @@ function createFallbackEarthTexture() {
 
 function EntrancePlanetFallback({ isCompact }: { isCompact: boolean }) {
   const sunRef = useRef<THREE.Mesh>(null);
+  const sunMaterialRef = useRef<THREE.MeshStandardMaterial>(null);
   const planetsRef = useRef<THREE.Group>(null);
+  const { gl } = useThree();
   const sunTexture = useMemo(createFallbackSunTexture, []);
   const earthTexture = useMemo(createFallbackEarthTexture, []);
   const glowTexture = useMemo(createSunGlowTexture, []);
@@ -245,6 +227,35 @@ function EntrancePlanetFallback({ isCompact }: { isCompact: boolean }) {
     },
     [earthTexture, glowTexture, sunTexture],
   );
+
+  useEffect(() => {
+    let active = true;
+    const texture = new THREE.TextureLoader().load(
+      SUN_TEXTURE_PATH,
+      (loadedTexture) => {
+        if (!active || !sunMaterialRef.current) return;
+        loadedTexture.colorSpace = THREE.SRGBColorSpace;
+        loadedTexture.anisotropy = Math.min(gl.capabilities.getMaxAnisotropy(), 16);
+        sunMaterialRef.current.color.set("#000000");
+        sunMaterialRef.current.map = null;
+        sunMaterialRef.current.emissive.set("#ffffff");
+        sunMaterialRef.current.emissiveMap = loadedTexture;
+        sunMaterialRef.current.emissiveIntensity = 2.15;
+        sunMaterialRef.current.needsUpdate = true;
+      },
+      undefined,
+      (error) => {
+        if (active)
+          console.error(`Unable to load the original Sun texture from ${SUN_TEXTURE_PATH}.`, error);
+      },
+    );
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    return () => {
+      active = false;
+      texture.dispose();
+    };
+  }, [gl]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -270,6 +281,7 @@ function EntrancePlanetFallback({ isCompact }: { isCompact: boolean }) {
       <mesh ref={sunRef}>
         <sphereGeometry args={[0.78, 40, 32]} />
         <meshStandardMaterial
+          ref={sunMaterialRef}
           color="#ffffff"
           emissive="#ff7a22"
           emissiveMap={sunTexture}
@@ -434,37 +446,6 @@ function PlanetSystem({
   useEffect(() => {
     if (!star) return;
 
-    const surfaceTexture = createFallbackSunTexture();
-    const originalMaterials: Array<{
-      mesh: THREE.Mesh;
-      material: THREE.Material | THREE.Material[];
-    }> = [];
-    const replacementMaterials: THREE.Material[] = [];
-    star.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-
-      const materials = Array.isArray(object.material) ? object.material : [object.material];
-      const replacements = materials.map((material) => {
-        if (!(material instanceof THREE.MeshStandardMaterial)) return material;
-
-        const replacement = material.clone();
-        replacement.color.set("#ffffff");
-        replacement.emissive.set("#ff7a22");
-        replacement.emissiveMap = surfaceTexture;
-        replacement.emissiveIntensity = 0.46;
-        replacement.map = surfaceTexture;
-        replacement.roughness = 0.9;
-        replacement.needsUpdate = true;
-        replacementMaterials.push(replacement);
-        return replacement;
-      });
-
-      if (replacements.some((material, index) => material !== materials[index])) {
-        originalMaterials.push({ mesh: object, material: object.material });
-        object.material = Array.isArray(object.material) ? replacements : replacements[0];
-      }
-    });
-
     const bounds = new THREE.Box3().setFromObject(star);
     const size = bounds.getSize(new THREE.Vector3());
     const radius = Math.max(size.x, size.y, size.z) / (2 * Math.max(star.scale.x, 0.001));
@@ -515,13 +496,8 @@ function PlanetSystem({
         star.remove(sprite);
         sprite.material.dispose();
       });
-      originalMaterials.forEach(({ mesh, material }) => {
-        mesh.material = material;
-      });
-      replacementMaterials.forEach((material) => material.dispose());
       material.dispose();
       texture.dispose();
-      surfaceTexture.dispose();
       sunGlowRef.current = null;
       sunFlaresRef.current = [];
     };
@@ -533,9 +509,14 @@ function PlanetSystem({
       if (!(object instanceof THREE.Mesh)) return;
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       materials.forEach((material) => {
-        if (!material.map) return;
-        material.map.anisotropy = maxAnisotropy;
-        material.map.needsUpdate = true;
+        if (material.map) {
+          material.map.anisotropy = maxAnisotropy;
+          material.map.needsUpdate = true;
+        }
+        if (material.emissiveMap) {
+          material.emissiveMap.anisotropy = maxAnisotropy;
+          material.emissiveMap.needsUpdate = true;
+        }
       });
     });
   }, [gl, scene]);
@@ -592,7 +573,7 @@ function PlanetSystem({
         lookAt.current.lerp(desiredLookAt.current, cameraEase);
       }
     } else {
-      desiredLookAt.current.set(0.9, 0, 0);
+      desiredLookAt.current.set(0, 0, 0);
       desiredCamera.current.set(0.9, 0.45, 6);
       const cameraEase = 1 - Math.exp(-2.4 * dt);
       camera.position.lerp(desiredCamera.current, cameraEase);
