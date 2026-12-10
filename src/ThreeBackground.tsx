@@ -8,7 +8,6 @@ type ThreeBackgroundProps = {
   earthHandoffPosition?: readonly [number, number, number];
   revealEarth?: boolean;
   onEarthError?: () => void;
-  onEarthReady?: () => void;
 };
 
 type CameraCue = {
@@ -112,15 +111,16 @@ function createBokehTexture() {
 function createDustField(
   texture: THREE.Texture,
   pixelRatio: number,
+  particleCount = DUST_PARTICLE_COUNT,
 ): THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial> {
-  const positions = new Float32Array(DUST_PARTICLE_COUNT * 3);
-  const colors = new Float32Array(DUST_PARTICLE_COUNT * 3);
-  const sizes = new Float32Array(DUST_PARTICLE_COUNT);
-  const phases = new Float32Array(DUST_PARTICLE_COUNT);
-  const drifts = new Float32Array(DUST_PARTICLE_COUNT * 3);
+  const positions = new Float32Array(particleCount * 3);
+  const colors = new Float32Array(particleCount * 3);
+  const sizes = new Float32Array(particleCount);
+  const phases = new Float32Array(particleCount);
+  const drifts = new Float32Array(particleCount * 3);
   const palette = [0xfbbf24, 0x38bdf8, 0xf8fafc];
 
-  for (let index = 0; index < DUST_PARTICLE_COUNT; index += 1) {
+  for (let index = 0; index < particleCount; index += 1) {
     const positionOffset = index * 3;
     const layer = index % 3;
     const radius =
@@ -297,7 +297,6 @@ export default function ThreeBackground({
   earthHandoffPosition,
   revealEarth = false,
   onEarthError,
-  onEarthReady,
 }: ThreeBackgroundProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const slideRef = useRef(activeSlide);
@@ -337,7 +336,9 @@ export default function ThreeBackground({
     let mixer: THREE.AnimationMixer | null = null;
     let hasModelAnimation = false;
 
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+    const getPixelRatio = () =>
+      Math.min(window.devicePixelRatio || 1, window.innerWidth <= 900 ? 1 : 1.25);
+    const pixelRatio = getPixelRatio();
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setClearColor(0x070b14, 0);
@@ -378,7 +379,11 @@ export default function ThreeBackground({
     scene.add(earthOrientation);
 
     const bokehTexture = createBokehTexture();
-    const dustField = createDustField(bokehTexture, pixelRatio);
+    const dustField = createDustField(
+      bokehTexture,
+      pixelRatio,
+      window.innerWidth <= 900 ? DUST_PARTICLE_COUNT / 2 : DUST_PARTICLE_COUNT,
+    );
     const { system: orbitalSystem, beacons } = createOrbitalSystem();
     earthOrientation.add(orbitalSystem);
     scene.add(dustField);
@@ -398,6 +403,8 @@ export default function ThreeBackground({
     const earthModelCenterOffset = new THREE.Vector3();
     const earthOrigin = new THREE.Vector3();
     const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+
       pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
       pointer.y = 1 - (event.clientY / window.innerHeight) * 2;
     };
@@ -405,7 +412,7 @@ export default function ThreeBackground({
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
-      const nextPixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+      const nextPixelRatio = getPixelRatio();
       renderer.setPixelRatio(nextPixelRatio);
       dustField.material.uniforms.uPixelRatio.value = nextPixelRatio;
     };
@@ -477,7 +484,6 @@ export default function ThreeBackground({
           gltf.animations.forEach((clip) => mixer?.clipAction(clip).play());
         }
         host.dataset.earthReady = "true";
-        onEarthReady?.();
       },
       undefined,
       (error) => {
@@ -491,6 +497,8 @@ export default function ThreeBackground({
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let animationFrame = 0;
     let previousFrame = performance.now();
+    let lastFrameAt = 0;
+    const minimumFrameInterval = window.innerWidth <= 900 ? 1000 / 30 : 1000 / 45;
     let elapsed = 0;
     let earthDrift = 0;
     let revealStartedAt: number | null = revealEarth || !focusEarth ? 0 : null;
@@ -498,6 +506,8 @@ export default function ThreeBackground({
     let revealHasStarted = revealEarth || !focusEarth;
     const animate = (now: number) => {
       animationFrame = window.requestAnimationFrame(animate);
+      if (now - lastFrameAt < minimumFrameInterval) return;
+      lastFrameAt = now;
       const delta = Math.min((now - previousFrame) / 1000, 0.05);
       previousFrame = now;
       elapsed += delta;

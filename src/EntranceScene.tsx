@@ -1,4 +1,12 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Sparkles, Stars, useGLTF, useProgress } from "@react-three/drei";
 import * as THREE from "three";
@@ -6,7 +14,7 @@ import * as THREE from "three";
 type EntrancePhase = "system" | "zooming" | "switching";
 
 type EntranceSceneProps = {
-  onFocusPlanet: () => void;
+  onFocusPlanet: (planetReady: boolean) => void;
   onZoomComplete: (planetPosition: readonly [number, number, number]) => void;
   phase: EntrancePhase;
 };
@@ -122,14 +130,25 @@ function ShootingStars() {
 }
 
 function SpaceEnvironment() {
+  const { size } = useThree();
+  const isCompact = size.width <= 900;
+
   return (
     <>
       <ambientLight intensity={0.7} color="#b9d1ff" />
       <pointLight intensity={58} distance={22} decay={2} color="#fff0bd" position={[-5, 2, 5]} />
       <pointLight intensity={4} distance={14} decay={2} color="#3a8bff" position={[4, 1, -3]} />
-      <Stars radius={70} depth={55} count={1800} factor={2.4} saturation={0.12} fade speed={0.16} />
+      <Stars
+        radius={70}
+        depth={55}
+        count={isCompact ? 900 : 1800}
+        factor={2.4}
+        saturation={0.12}
+        fade
+        speed={0.16}
+      />
       <Sparkles
-        count={110}
+        count={isCompact ? 55 : 110}
         scale={[22, 14, 24]}
         size={1.7}
         speed={0.24}
@@ -147,7 +166,8 @@ function PlanetSystem({
   phase,
 }: Pick<EntranceSceneProps, "onZoomComplete" | "phase"> & { onModelReady: () => void }) {
   const { scene } = useGLTF(PLANET_MODEL_PATH);
-  const { camera, gl } = useThree();
+  const { camera, gl, size } = useThree();
+  const isCompact = size.width <= 900;
   const modelRef = useRef<THREE.Group>(null);
   const orbitPathsRef = useRef<THREE.Group>(null);
   const haloRef = useRef<THREE.Mesh>(null);
@@ -179,6 +199,12 @@ function PlanetSystem({
     });
     return tails;
   }, [scene]);
+
+  useLayoutEffect(() => {
+    if (!(camera instanceof THREE.PerspectiveCamera)) return;
+    camera.fov = isCompact ? 60 : 40;
+    camera.updateProjectionMatrix();
+  }, [camera, isCompact]);
 
   useEffect(() => {
     if (!targetPlanet) {
@@ -274,7 +300,7 @@ function PlanetSystem({
     zoomStartLookAt.current.copy(lookAt.current);
   }, [camera, phase]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const planetRoots = orbitRoots.filter((root) => root.name.startsWith("Orbit_TRAPPIST_1"));
     planetRoots.forEach((root) => {
       root.visible = phase !== "switching" || isWithinPlanet(targetPlanet ?? scene, root);
@@ -353,7 +379,7 @@ function PlanetSystem({
 
   return (
     <>
-      <group position={[-1.85, 0, 0]}>
+      <group position={isCompact ? [-0.1, 0, 0] : [-1.85, 0, 0]} scale={isCompact ? 0.7 : 1}>
         <group ref={modelRef}>
           <group ref={orbitPathsRef}>
             <OrbitPaths />
@@ -387,14 +413,24 @@ export default function EntranceScene({
   const { progress } = useProgress();
   const markPlanetReady = useCallback(() => setPlanetReady(true), []);
   const isPlanetLoading = !planetReady;
+  const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
 
   return (
     <>
       <Canvas
         className={`entrance-canvas ${isExiting ? "is-exiting" : ""}`}
-        camera={{ fov: 40, near: 0.05, far: 100, position: [0.9, 0.45, 6] }}
-        dpr={[1, 1.5]}
-        gl={{ alpha: true, antialias: false, powerPreference: "high-performance" }}
+        camera={{
+          fov: isCompact ? 60 : 40,
+          near: 0.05,
+          far: 100,
+          position: [0.9, 0.45, 6],
+        }}
+        dpr={typeof window !== "undefined" && window.innerWidth <= 900 ? [1, 1.1] : [1, 1.5]}
+        gl={{
+          alpha: true,
+          antialias: false,
+          powerPreference: isCompact ? "low-power" : "high-performance",
+        }}
         onCreated={({ gl: renderer }) => {
           renderer.outputColorSpace = THREE.SRGBColorSpace;
           renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -435,8 +471,8 @@ export default function EntranceScene({
           <button
             aria-label="Fokuskan kamera ke planet ketiga"
             className="entrance-instruction"
-            onClick={onFocusPlanet}
-            disabled={isZooming || isPlanetLoading}
+            onClick={() => onFocusPlanet(planetReady)}
+            disabled={isZooming}
             type="button"
           >
             <span className="entrance-orbit-mark" />
@@ -444,12 +480,12 @@ export default function EntranceScene({
               {isZooming
                 ? "Focusing on the third planet..."
                 : isPlanetLoading
-                  ? "Preparing the planetary system..."
+                  ? "Continue to Earth while the system loads"
                   : "Select the third planet to continue"}
             </p>
             <span>
               {isZooming
-                ? "LOADING · EARTH MODEL"
+                ? "FOCUSING · PLANET III"
                 : isPlanetLoading
                   ? `PLANET MODEL · ${Math.round(progress)}%`
                   : "TRAPPIST-1 SYSTEM · 7 WORLDS"}
@@ -457,7 +493,7 @@ export default function EntranceScene({
           </button>
         )}
         <footer className="entrance-footer">
-          <span>INTERACTIVE PLANETARY STUDY</span>
+          <span>ARYASATYA NARYAMA ASSIGNMENT</span>
           <span>06°56′ S&nbsp;&nbsp; 107°36′ E</span>
         </footer>
       </section>
@@ -494,7 +530,7 @@ export function EarthFocusOverlay({ onEnterPresentation }: { onEnterPresentation
         <span className="entrance-footnote">SIDANG KONVERSI KKN TEMATIK · GRADASI</span>
       </div>
       <footer className="entrance-footer">
-        <span>INTERACTIVE PLANETARY STUDY</span>
+        <span>ARYASATYA NARYAMA ASSIGNMENT</span>
         <span>06°56′ S&nbsp;&nbsp; 107°36′ E</span>
       </footer>
     </section>

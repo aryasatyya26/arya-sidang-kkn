@@ -745,8 +745,8 @@ function AuditSlide({ active }: { active: boolean }) {
               <span>DATA CLEANSING · TEMUAN 01</span>
               <h3>Konsolidasi identitas “Tjong Sen”</h3>
               <p>
-                “Tjong Seen” pada No. 23B dikonsolidasikan dengan “Tjong Sen” agar ledger
-                merepresentasikan satu entitas.
+                Nama “Tjong Seen” pada No. 23B disatukan dengan “Tjong Sen” agar ledger mencatat
+                satu entitas.
               </p>
             </div>
             <span className="verified-chip">
@@ -764,9 +764,7 @@ function AuditSlide({ active }: { active: boolean }) {
             <div className="verification-copy">
               <Pill>PHOTO EVIDENCE</Pill>
               <h3>Verifikasi timbangan digital</h3>
-              <p>
-                COSO: pemisahan tugas dan foto timbangan koper digital sebagai bukti silang ledger.
-              </p>
+              <p>COSO: pisahkan tugas; foto timbangan koper digital menjadi bukti silang ledger.</p>
               <div className="verify-line">
                 <Icon name="shield" size={16} />
                 <span>Wadah alternatif: plastik 3L = 5 kg · ember 20L = 10 kg</span>
@@ -1087,8 +1085,6 @@ export default function App() {
       ? "presentation"
       : "system";
   });
-  const [planetZoomComplete, setPlanetZoomComplete] = useState(false);
-  const [earthModelReady, setEarthModelReady] = useState(false);
   const [earthHandoffPosition, setEarthHandoffPosition] = useState<
     readonly [number, number, number] | null
   >(null);
@@ -1111,20 +1107,13 @@ export default function App() {
   }, [layer]);
 
   useEffect(() => {
-    if (
-      entrancePhase !== "zoomingToPlanet" ||
-      !planetZoomComplete ||
-      !earthModelReady ||
-      !earthHandoffPosition
-    ) {
-      return;
-    }
+    if (entrancePhase !== "zoomingToPlanet" || !earthHandoffPosition) return;
     setEntrancePhase("switchingToEarth");
-  }, [earthHandoffPosition, earthModelReady, entrancePhase, planetZoomComplete]);
+  }, [earthHandoffPosition, entrancePhase]);
 
   useEffect(() => {
     if (entrancePhase !== "switchingToEarth") return;
-    const timeout = window.setTimeout(() => setEntrancePhase("focused"), 1350);
+    const timeout = window.setTimeout(() => setEntrancePhase("focused"), 720);
     return () => window.clearTimeout(timeout);
   }, [entrancePhase]);
 
@@ -1186,7 +1175,11 @@ export default function App() {
   ];
 
   const handlePointerMove = (event: React.PointerEvent<HTMLElement>) => {
-    const target = (event.target as HTMLElement).closest<HTMLElement>(".glass-card, .impact-card");
+    if (event.pointerType === "touch") return;
+
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      ".glass-card:not(.identity-card), .impact-card",
+    );
     if (target) {
       const bounds = target.getBoundingClientRect();
       const x = (event.clientX - bounds.left) / bounds.width;
@@ -1222,14 +1215,9 @@ export default function App() {
             entrancePhase === "zoomingToPlanet"
               ? () => {
                   setEntrancePhase("system");
-                  setPlanetZoomComplete(false);
-                  setEarthModelReady(false);
                   setEarthHandoffPosition(null);
                 }
               : undefined
-          }
-          onEarthReady={
-            entrancePhase === "zoomingToPlanet" ? () => setEarthModelReady(true) : undefined
           }
         />
       )}
@@ -1246,15 +1234,12 @@ export default function App() {
                   ? "switching"
                   : "system"
             }
-            onFocusPlanet={() => {
-              setPlanetZoomComplete(false);
-              setEarthModelReady(false);
-              setEarthHandoffPosition(null);
-              setEntrancePhase("zoomingToPlanet");
+            onFocusPlanet={(planetReady) => {
+              setEarthHandoffPosition(planetReady ? null : [0, 0, 0]);
+              setEntrancePhase(planetReady ? "zoomingToPlanet" : "switchingToEarth");
             }}
             onZoomComplete={(position) => {
               setEarthHandoffPosition(position);
-              setPlanetZoomComplete(true);
             }}
           />
         )}
