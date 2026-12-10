@@ -102,9 +102,149 @@ const FALLBACK_PLANETS = [
   { position: [4.52, 0.02, 0] as const, radius: 0.07, color: "#aa7960" },
 ] as const;
 
+function createFallbackSunTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Unable to create the sun loading texture.");
+
+  const gradient = context.createLinearGradient(0, 0, 0, 256);
+  gradient.addColorStop(0, "#ffe29a");
+  gradient.addColorStop(0.35, "#ffb644");
+  gradient.addColorStop(0.7, "#f78328");
+  gradient.addColorStop(1, "#e65a22");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 512, 256);
+
+  let seed = 41;
+  const random = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let index = 0; index < 620; index += 1) {
+    const radius = 1 + random() * 7;
+    context.beginPath();
+    context.ellipse(
+      random() * 512,
+      random() * 256,
+      radius * 1.8,
+      radius,
+      random() * Math.PI,
+      0,
+      Math.PI * 2,
+    );
+    context.fillStyle = index % 2 === 0 ? "rgba(255, 238, 158, 0.12)" : "rgba(173, 47, 17, 0.11)";
+    context.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createFallbackEarthTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Unable to create the planet loading texture.");
+
+  context.fillStyle = "#176ba2";
+  context.fillRect(0, 0, 512, 256);
+  const continents = [
+    [
+      [42, 48],
+      [72, 36],
+      [101, 42],
+      [126, 62],
+      [116, 77],
+      [139, 91],
+      [121, 112],
+      [98, 102],
+      [83, 125],
+      [68, 109],
+      [52, 94],
+      [38, 72],
+    ],
+    [
+      [126, 112],
+      [151, 119],
+      [163, 145],
+      [153, 169],
+      [148, 193],
+      [134, 216],
+      [123, 194],
+      [119, 169],
+      [111, 145],
+    ],
+    [
+      [223, 67],
+      [244, 56],
+      [261, 70],
+      [258, 91],
+      [244, 111],
+      [236, 136],
+      [220, 159],
+      [209, 137],
+      [212, 110],
+      [202, 91],
+    ],
+    [
+      [245, 58],
+      [277, 43],
+      [319, 46],
+      [351, 58],
+      [386, 57],
+      [421, 76],
+      [411, 96],
+      [379, 102],
+      [361, 122],
+      [331, 113],
+      [304, 126],
+      [278, 108],
+      [258, 94],
+    ],
+    [
+      [369, 157],
+      [397, 149],
+      [421, 164],
+      [417, 181],
+      [395, 190],
+      [376, 179],
+    ],
+  ];
+  continents.forEach((points, index) => {
+    context.beginPath();
+    points.forEach(([x, y], pointIndex) => {
+      if (pointIndex === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    });
+    context.closePath();
+    context.fillStyle = index % 2 === 0 ? "#70a765" : "#8a9e60";
+    context.fill();
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 function EntrancePlanetFallback({ isCompact }: { isCompact: boolean }) {
   const sunRef = useRef<THREE.Mesh>(null);
   const planetsRef = useRef<THREE.Group>(null);
+  const sunTexture = useMemo(createFallbackSunTexture, []);
+  const earthTexture = useMemo(createFallbackEarthTexture, []);
+  const glowTexture = useMemo(createSunGlowTexture, []);
+
+  useEffect(
+    () => () => {
+      sunTexture.dispose();
+      earthTexture.dispose();
+      glowTexture.dispose();
+    },
+    [earthTexture, glowTexture, sunTexture],
+  );
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -117,12 +257,24 @@ function EntrancePlanetFallback({ isCompact }: { isCompact: boolean }) {
   return (
     <group position={isCompact ? [-0.1, 0, 0] : [-1.85, 0, 0]} scale={isCompact ? 0.7 : 1}>
       <OrbitPaths />
+      <sprite position={[0, 0, -0.1]} renderOrder={-1} scale={[4.2, 4.2, 1]}>
+        <spriteMaterial
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          map={glowTexture}
+          opacity={0.72}
+          toneMapped={false}
+          transparent
+        />
+      </sprite>
       <mesh ref={sunRef}>
         <sphereGeometry args={[0.78, 40, 32]} />
         <meshStandardMaterial
-          color="#ffb951"
+          color="#ffffff"
           emissive="#ff7a22"
-          emissiveIntensity={1.2}
+          emissiveMap={sunTexture}
+          emissiveIntensity={0.46}
+          map={sunTexture}
           roughness={0.9}
         />
       </mesh>
@@ -131,7 +283,11 @@ function EntrancePlanetFallback({ isCompact }: { isCompact: boolean }) {
           <group key={index} position={position}>
             <mesh>
               <sphereGeometry args={[radius, 16, 12]} />
-              <meshStandardMaterial color={color} roughness={0.95} />
+              <meshStandardMaterial
+                color={index === 2 ? "#ffffff" : color}
+                map={index === 2 ? earthTexture : null}
+                roughness={0.95}
+              />
             </mesh>
           </group>
         ))}
@@ -278,6 +434,37 @@ function PlanetSystem({
   useEffect(() => {
     if (!star) return;
 
+    const surfaceTexture = createFallbackSunTexture();
+    const originalMaterials: Array<{
+      mesh: THREE.Mesh;
+      material: THREE.Material | THREE.Material[];
+    }> = [];
+    const replacementMaterials: THREE.Material[] = [];
+    star.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      const replacements = materials.map((material) => {
+        if (!(material instanceof THREE.MeshStandardMaterial)) return material;
+
+        const replacement = material.clone();
+        replacement.color.set("#ffffff");
+        replacement.emissive.set("#ff7a22");
+        replacement.emissiveMap = surfaceTexture;
+        replacement.emissiveIntensity = 0.46;
+        replacement.map = surfaceTexture;
+        replacement.roughness = 0.9;
+        replacement.needsUpdate = true;
+        replacementMaterials.push(replacement);
+        return replacement;
+      });
+
+      if (replacements.some((material, index) => material !== materials[index])) {
+        originalMaterials.push({ mesh: object, material: object.material });
+        object.material = Array.isArray(object.material) ? replacements : replacements[0];
+      }
+    });
+
     const bounds = new THREE.Box3().setFromObject(star);
     const size = bounds.getSize(new THREE.Vector3());
     const radius = Math.max(size.x, size.y, size.z) / (2 * Math.max(star.scale.x, 0.001));
@@ -328,8 +515,13 @@ function PlanetSystem({
         star.remove(sprite);
         sprite.material.dispose();
       });
+      originalMaterials.forEach(({ mesh, material }) => {
+        mesh.material = material;
+      });
+      replacementMaterials.forEach((material) => material.dispose());
       material.dispose();
       texture.dispose();
+      surfaceTexture.dispose();
       sunGlowRef.current = null;
       sunFlaresRef.current = [];
     };
