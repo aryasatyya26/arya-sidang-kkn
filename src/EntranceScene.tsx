@@ -360,8 +360,9 @@ function PlanetSystem({
     }
     camera.lookAt(lookAt.current);
 
+    if (star) star.rotation.y += dt * 0.08;
     planetSpinRoots.forEach((planet, index) => {
-      planet.rotation.y += dt * (0.018 + index * 0.0015);
+      planet.rotation.y += dt * (0.12 + index * 0.012);
     });
 
     if (sunGlowRef.current) {
