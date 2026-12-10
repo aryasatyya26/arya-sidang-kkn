@@ -10,6 +10,7 @@ import {
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Sparkles, Stars, useGLTF, useProgress } from "@react-three/drei";
 import * as THREE from "three";
+import { preloadEarthModel } from "./ThreeBackground";
 
 type EntrancePhase = "system" | "zooming" | "switching";
 
@@ -168,7 +169,6 @@ function PlanetSystem({
   const { scene } = useGLTF(PLANET_MODEL_PATH);
   const { camera, gl, size } = useThree();
   const isCompact = size.width <= 900;
-  const modelRef = useRef<THREE.Group>(null);
   const orbitPathsRef = useRef<THREE.Group>(null);
   const haloRef = useRef<THREE.Mesh>(null);
   const sunGlowRef = useRef<THREE.Sprite>(null);
@@ -192,6 +192,14 @@ function PlanetSystem({
     });
     return roots;
   }, [scene]);
+  const planetSpinRoots = useMemo(
+    () =>
+      orbitRoots.flatMap((root) => {
+        const planet = root.children.find((child) => child.name.startsWith("TRAPPIST_1"));
+        return planet ? [planet] : [];
+      }),
+    [orbitRoots],
+  );
   const orbitTails = useMemo(() => {
     const tails: THREE.Object3D[] = [];
     scene.traverse((object) => {
@@ -352,7 +360,9 @@ function PlanetSystem({
     }
     camera.lookAt(lookAt.current);
 
-    if (modelRef.current && !zoomComplete.current) modelRef.current.rotation.y += dt * 0.035;
+    planetSpinRoots.forEach((planet, index) => {
+      planet.rotation.y += dt * (0.018 + index * 0.0015);
+    });
 
     if (sunGlowRef.current) {
       const pulse = 1 + Math.sin(performance.now() * 0.0014) * 0.045;
@@ -380,12 +390,10 @@ function PlanetSystem({
   return (
     <>
       <group position={isCompact ? [-0.1, 0, 0] : [-1.85, 0, 0]} scale={isCompact ? 0.7 : 1}>
-        <group ref={modelRef}>
-          <group ref={orbitPathsRef}>
-            <OrbitPaths />
-          </group>
-          <primitive dispose={null} object={scene} />
+        <group ref={orbitPathsRef}>
+          <OrbitPaths />
         </group>
+        <primitive dispose={null} object={scene} />
       </group>
       <mesh ref={haloRef} visible>
         <sphereGeometry args={[0.062, 24, 24]} />
@@ -414,6 +422,15 @@ export default function EntranceScene({
   const markPlanetReady = useCallback(() => setPlanetReady(true), []);
   const isPlanetLoading = !planetReady;
   const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
+
+  useEffect(() => {
+    void preloadEarthModel().catch((error) => {
+      console.error(
+        `Unable to preload the Earth model from ${import.meta.env.BASE_URL}models/scene-models.glb.`,
+        error,
+      );
+    });
+  }, []);
 
   return (
     <>

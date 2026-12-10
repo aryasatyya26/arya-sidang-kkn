@@ -19,6 +19,17 @@ type CameraCue = {
 const EARTH_MODEL_PATH = `${import.meta.env.BASE_URL}models/scene-models.glb`;
 const EARTH_DIAMETER = 7.4;
 const DUST_PARTICLE_COUNT = 360;
+let earthModelPromise: ReturnType<GLTFLoader["loadAsync"]> | null = null;
+
+export function preloadEarthModel() {
+  if (!earthModelPromise) {
+    earthModelPromise = new GLTFLoader().loadAsync(EARTH_MODEL_PATH).catch((error) => {
+      earthModelPromise = null;
+      throw error;
+    });
+  }
+  return earthModelPromise;
+}
 
 type OrbitBeacon = {
   radius: number;
@@ -420,15 +431,11 @@ export default function ThreeBackground({
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("resize", onResize);
 
-    const loader = new GLTFLoader();
-    loader.load(
-      earthModelPath,
-      (gltf) => {
+    const earthModelTask = preloadEarthModel();
+    earthModelTask
+      .then((gltf) => {
         const model = gltf.scene;
-        if (!mounted) {
-          disposeObject(model);
-          return;
-        }
+        if (!mounted) return;
 
         const bounds = new THREE.Box3().setFromObject(model);
         const size = bounds.getSize(new THREE.Vector3());
@@ -484,15 +491,13 @@ export default function ThreeBackground({
           gltf.animations.forEach((clip) => mixer?.clipAction(clip).play());
         }
         host.dataset.earthReady = "true";
-      },
-      undefined,
-      (error) => {
+      })
+      .catch((error) => {
         if (!mounted) return;
         console.error(`Unable to load the Earth model from ${earthModelPath}.`, error);
         host.dataset.earthError = "true";
         onEarthError?.();
-      },
-    );
+      });
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let animationFrame = 0;
