@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test:e2e": "node --test tests/entrance.test.mjs",
     "format": "oxfmt",
     "record:bg": "node record-bg.mjs",
     "export:ppt": "node export-ppt-live.mjs"
