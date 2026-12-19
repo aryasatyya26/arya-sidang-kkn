@@ -248,7 +248,7 @@ function CoverSlide({ goTo }: { goTo: (index: number) => void }) {
         <div className="cover-kicker">
           <span>KKN Tematik GRADASI</span>
           <span className="dot" />
-          Pengelolaan Sampah & Edukasi SD
+          Pengelolaan Sampah & Tong Kompos
         </div>
         <h1>
           Transformasi Digital
@@ -556,8 +556,8 @@ function CommunicationSlide({ active }: { active: boolean }) {
             </div>
             <i />
             <div>
-              <span>SEKOLAH DASAR</span>
-              <strong>Izin edukasi pilah sampah sejak dini</strong>
+              <span>PENGELOLA TAMAN CIATEUL</span>
+              <strong>Koordinasi lokasi & operasional Tong Kompos</strong>
             </div>
           </div>
         </article>
@@ -654,7 +654,10 @@ function ProjectSlide({ active }: { active: boolean }) {
           <div className="comparison corrective">
             <span>CORRECTIVE ACTION</span>
             <h3>SOP Kamis · 09.00 WIB</h3>
-            <p>Penimbangan & serah terima tepat 09.00 sebelum angkut; edukasi preventif di SD.</p>
+            <p>
+              Timbang sebelum angkut, selaraskan jadwal Gaslah, dan olah organik melalui Tong Kompos
+              Taman Ciateul.
+            </p>
             <div className="sop-status">
               <i />
               <strong>SOP DITERAPKAN</strong>
@@ -671,6 +674,22 @@ const wasteData = [
   { name: "Anorganik", kg: 38.81, percent: 35.3, color: "#38d8f2" },
   { name: "Residu", kg: 15.65, percent: 14.24, color: "#f5b942" },
 ];
+
+const compostConversionRate = 0.35;
+const compostPricePerKg = 5000;
+const inorganicPricePerKg = 2500;
+const mediaAndSacksCost = 35000;
+const activatorAndTransportCost = 15000;
+const compostOutputKg = wasteData[0].kg * compostConversionRate;
+const inorganicCashIncome = Math.round(wasteData[1].kg * inorganicPricePerKg);
+const compostEconomicValue = Math.round(compostOutputKg * compostPricePerKg);
+const operatingCosts = mediaAndSacksCost + activatorAndTransportCost;
+const economicSurplus = inorganicCashIncome + compostEconomicValue - operatingCosts;
+const cashSurplus = inorganicCashIncome - operatingCosts;
+
+function formatRupiah(value: number) {
+  return value.toLocaleString("id-ID");
+}
 
 function AuditSlide({ active }: { active: boolean }) {
   return (
@@ -825,24 +844,33 @@ function CashflowSlide() {
           <div className="bars">
             <div className="bar-item">
               <div className="vertical-bar real-bar" style={{ height: "72%" }}>
-                <strong>+97.025</strong>
+                <strong>+{formatRupiah(inorganicCashIncome)}</strong>
               </div>
               <span>Anorganik · 38,81 kg</span>
               <small>Rp2.500/kg · kas riil</small>
             </div>
             <div className={`bar-item noncash-item ${economic ? "" : "muted"}`}>
               <div className="vertical-bar noncash-bar" style={{ height: economic ? "72%" : "2%" }}>
-                <strong>{economic ? "+97.090" : "0"}</strong>
+                <strong>{economic ? `+${formatRupiah(compostEconomicValue)}` : "0"}</strong>
               </div>
-              <span>Organik + edukasi SD</span>
-              <small>35% = 19,42 kg @ Rp5.000 · non-kas</small>
+              <span>Kompos · Tong Kompos</span>
+              <small>
+                35% × 55,48 kg ={" "}
+                {compostOutputKg.toLocaleString("id-ID", {
+                  minimumFractionDigits: 3,
+                  maximumFractionDigits: 3,
+                })}{" "}
+                kg @ Rp5.000 · non-kas
+              </small>
             </div>
             <div className="bar-item cost-item">
               <div className="vertical-bar cost-bar" style={{ height: "37%" }}>
-                <strong>–50.000</strong>
+                <strong>–{formatRupiah(operatingCosts)}</strong>
               </div>
               <span>Media & operasional</span>
-              <small>Rp35.000 + Rp15.000</small>
+              <small>
+                Rp{formatRupiah(mediaAndSacksCost)} + Rp{formatRupiah(activatorAndTransportCost)}
+              </small>
             </div>
           </div>
         </article>
@@ -851,7 +879,9 @@ function CashflowSlide() {
             <Icon name="wallet" />
             <span>{economic ? "SURPLUS EKONOMI BERSIH" : "SURPLUS KAS LIKUID MURNI"}</span>
           </div>
-          <strong className="summary-value">Rp{economic ? "144.115" : "47.025"}</strong>
+          <strong className="summary-value">
+            Rp{formatRupiah(economic ? economicSurplus : cashSurplus)}
+          </strong>
           <p>
             {economic
               ? "Menggabungkan arus kas aktual dan manfaat ekonomi yang berhasil diciptakan."
@@ -860,27 +890,34 @@ function CashflowSlide() {
           <div className="formula">
             <div>
               <span>Kas anorganik</span>
-              <strong>+Rp97.025</strong>
+              <strong>+Rp{formatRupiah(inorganicCashIncome)}</strong>
             </div>
             {economic && (
               <div className="formula-noncash">
-                <span>Valuasi organik & edukasi</span>
-                <strong>+Rp97.090</strong>
+                <span>
+                  Valuasi kompos ·{" "}
+                  {compostOutputKg.toLocaleString("id-ID", {
+                    minimumFractionDigits: 3,
+                    maximumFractionDigits: 3,
+                  })}{" "}
+                  kg × Rp{formatRupiah(compostPricePerKg)}
+                </span>
+                <strong>+Rp{formatRupiah(compostEconomicValue)}</strong>
               </div>
             )}
             <div>
               <span>Media & karung</span>
-              <strong>–Rp35.000</strong>
+              <strong>–Rp{formatRupiah(mediaAndSacksCost)}</strong>
             </div>
             <div>
               <span>Aktivator EM4 & transport</span>
-              <strong>–Rp15.000</strong>
+              <strong>–Rp{formatRupiah(activatorAndTransportCost)}</strong>
             </div>
           </div>
           <div className="cash-insight">
             <Icon name="trend" size={17} />
             <span>
-              Setiap Rp1 biaya menghasilkan <strong>Rp2,88 nilai ekonomi</strong>.
+              Setiap Rp1 biaya menghasilkan <strong>Rp2,88 surplus ekonomi bersih</strong>.
             </span>
           </div>
         </aside>
@@ -1002,10 +1039,10 @@ const roadmap = [
   {
     number: "02",
     icon: "people" as IconName,
-    title: "Edukasi Dini",
-    tag: "REPLIKASI",
-    text: "Lanjutkan edukasi pilah sampah di rumah tangga dan Sekolah Dasar (SD).",
-    meta: "Pemilik: Sekolah + RW",
+    title: "Tong Kompos & Edukasi",
+    tag: "RAWAT",
+    text: "Rawat Tong Kompos di Taman Ciateul RT 02/RW 03 dan lanjutkan pemilahan sampah dari rumah tangga.",
+    meta: "Pemilik: RT + Gaslah",
   },
   {
     number: "03",

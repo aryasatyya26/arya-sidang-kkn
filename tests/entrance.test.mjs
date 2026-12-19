@@ -57,6 +57,7 @@ test("Entrance keeps the original Sun texture and focuses the selected Earth", a
   const page = await browser.newPage();
   const pageErrors = [];
   const consoleErrors = [];
+  const assetRequests = [];
   const assetResponses = [];
   const failedAssetRequests = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -65,6 +66,11 @@ test("Entrance keeps the original Sun texture and focuses the selected Earth", a
   });
   page.on("requestfailed", (request) => {
     if (/\/models\//.test(request.url())) failedAssetRequests.push(request.url());
+  });
+  page.on("request", (request) => {
+    if (/\/models\/(planet\.glb|scene-models\.glb)/.test(request.url())) {
+      assetRequests.push(request.url());
+    }
   });
   page.on("response", (response) => {
     if (/\/models\/(planet\.glb|sun-albedo\.jpg|scene-models\.glb)/.test(response.url())) {
@@ -107,8 +113,14 @@ test("Entrance keeps the original Sun texture and focuses the selected Earth", a
   const textureResponse = assetResponses.find(
     ({ url, status }) => url.includes("sun-albedo.jpg") && status === 200,
   );
+  const planetModelRequestIndex = assetRequests.findIndex((url) => url.includes("planet.glb"));
+  const earthModelRequestIndex = assetRequests.findIndex((url) => url.includes("scene-models.glb"));
   assert.ok(modelResponse, "planet.glb should load in the entrance");
   assert.ok(textureResponse, "the Sun texture should load in the entrance");
+  assert.ok(
+    planetModelRequestIndex < earthModelRequestIndex,
+    "the entrance planet model should load before the Earth handoff model",
+  );
 
   await page.getByRole("button", { name: "Fokuskan kamera ke planet ketiga" }).click();
   await page.getByRole("region", { name: "Earth in focus" }).waitFor({ state: "visible" });

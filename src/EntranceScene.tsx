@@ -646,13 +646,15 @@ export default function EntranceScene({
   const isCompact = typeof window !== "undefined" && window.innerWidth <= 900;
 
   useEffect(() => {
+    if (!planetReady) return;
+
     void preloadEarthModel().catch((error) => {
       console.error(
         `Unable to preload the Earth model from ${import.meta.env.BASE_URL}models/scene-models.glb?v=2.`,
         error,
       );
     });
-  }, []);
+  }, [planetReady]);
 
   return (
     <>
